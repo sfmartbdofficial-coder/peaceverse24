@@ -29,7 +29,7 @@ export const PEACE_GIFTS: PeaceGift[] = [
   // Medium (5)
   { id: 'hand_heart', name: 'Hand Heart', nameBn: 'হ্যান্ড হার্ট', tier: 'medium', coins: 100, icon: '🫶', accent: 'from-red-500 to-rose-500' },
   { id: 'sunglasses', name: 'Sunglasses', nameBn: 'সানগ্লাস', tier: 'medium', coins: 199, icon: '🕶️', accent: 'from-slate-700 to-zinc-900' },
-  { id: 'corgi', name: 'Corgi', nameBn: 'কorgi পাপ', tier: 'medium', coins: 299, icon: '🐕', accent: 'from-amber-500 to-orange-500' },
+  { id: 'corgi', name: 'Corgi Dog', nameBn: 'কর্গি ডগ', tier: 'medium', coins: 299, icon: '🐕', accent: 'from-amber-500 to-orange-500' },
   { id: 'swan', name: 'Swan', nameBn: 'রাজহাঁস', tier: 'medium', coins: 699, icon: '🦢', accent: 'from-sky-500 to-emerald-500' },
   { id: 'galaxy', name: 'Galaxy', nameBn: 'গ্যালাক্সি', tier: 'medium', coins: 1000, icon: '🌌', accent: 'from-indigo-600 to-emerald-600' },
 
@@ -47,6 +47,23 @@ export const PEACE_GIFTS: PeaceGift[] = [
   { id: 'king', name: 'King', nameBn: 'কিং স্যালুট', tier: 'monster', coins: 30000, icon: '🤴', accent: 'from-yellow-500 to-red-600' },
   { id: 'peace_universe', name: 'Peace Universe', nameBn: 'পিস ইউনিভার্স', tier: 'monster', coins: 40000, icon: '🕊️', accent: 'from-emerald-600 via-teal-500 to-red-600' },
 ];
+
+export interface CoinShopPackage {
+  coins: number;
+  bdt: number;
+  usd: number;
+  popular?: boolean;
+}
+
+export const COIN_PACKAGES: CoinShopPackage[] = [
+  { coins: 100, bdt: 200, usd: 1.5 },
+  { coins: 500, bdt: 900, usd: 7, popular: true },
+  { coins: 1000, bdt: 1700, usd: 13 },
+  { coins: 5000, bdt: 8000, usd: 60 },
+];
+
+export const MIN_WITHDRAW_BDT = 1000;
+export const MIN_WITHDRAW_BEANS = 500; // 500 Beans * 2 Taka = 1000 Taka
 
 export const GIFT_TIER_META: Array<{ id: GiftTier; label: string; labelBn: string }> = [
   { id: 'small', label: 'Small', labelBn: 'ছোট গিফট' },

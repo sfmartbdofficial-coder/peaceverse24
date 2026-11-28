@@ -1,13 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { X, Sparkles, Coins, CheckCircle2, ArrowRight } from 'lucide-react';
+import { X, Coins, CheckCircle2, ArrowRight, Sparkles } from 'lucide-react';
 import {
   PEACE_GIFTS,
   PeaceGift,
   GiftTier,
   calculateGiftSplit,
-  formatCoinPrice,
 } from '../../data/peaceGifts';
-import { useGeoPayment } from '../../utils/geoPayment';
 
 interface YtGiftModalProps {
   isOpen: boolean;
@@ -21,7 +19,7 @@ interface YtGiftModalProps {
 }
 
 const TIER_TABS: { id: GiftTier | 'all'; label: string }[] = [
-  { id: 'all', label: 'All 20' },
+  { id: 'all', label: 'All 20 Gifts' },
   { id: 'small', label: 'Small' },
   { id: 'medium', label: 'Medium' },
   { id: 'big', label: 'Big' },
@@ -38,10 +36,10 @@ export const YtGiftModal: React.FC<YtGiftModalProps> = ({
   onSendGift,
   onOpenWallet,
 }) => {
-  const { region } = useGeoPayment();
   const [selectedTier, setSelectedTier] = useState<GiftTier | 'all'>('all');
   const [selectedGift, setSelectedGift] = useState<PeaceGift>(PEACE_GIFTS[0]);
   const [note, setNote] = useState('');
+  const [sendingId, setSendingId] = useState<string | null>(null);
   const [sentFeedback, setSentFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -55,35 +53,43 @@ export const YtGiftModal: React.FC<YtGiftModalProps> = ({
 
   if (!isOpen) return null;
 
-  const split = calculateGiftSplit(selectedGift.coins);
-  const insufficient = userCoins < selectedGift.coins;
-
-  const handleSend = async () => {
+  const triggerSendGift = async (gift: PeaceGift) => {
+    setSelectedGift(gift);
     setErrorMsg(null);
-    if (insufficient) {
-      setErrorMsg(`Need ${selectedGift.coins.toLocaleString()} coins. Please buy coins first.`);
+
+    if (userCoins < gift.coins) {
+      setErrorMsg(
+        `আপনার ${gift.coins.toLocaleString()} Coins প্রয়োজন (বর্তমান ব্যালেন্স ${userCoins.toLocaleString()})। Buy Peace Coins-এ ক্লিক করুন।`
+      );
       return;
     }
-    const ok = await onSendGift(selectedGift, note.trim() || undefined);
+
+    setSendingId(gift.id);
+    const ok = await onSendGift(gift, note.trim() || undefined);
+    setSendingId(null);
+
     if (ok) {
+      const split = calculateGiftSplit(gift.coins);
       setSentFeedback(
-        `${selectedGift.icon} Sent ${selectedGift.name} (${selectedGift.coins.toLocaleString()} Coins)! Host gets ${split.hostBeans.toLocaleString()} Beans (60%).`
+        `${gift.icon} ${gift.name} পাঠানো হয়েছে! Host পেলেন ${split.hostBeans.toLocaleString()} Beans (60%)`
       );
       setNote('');
-      setTimeout(() => {
+      window.setTimeout(() => {
         setSentFeedback(null);
         onClose();
-      }, 1400);
+      }, 950);
     } else {
-      setErrorMsg('Could not send gift. Check your coin balance.');
+      setErrorMsg('গিফট পাঠানো যায়নি। কয়েন ব্যালেন্স চেক করুন।');
     }
   };
 
+  const split = calculateGiftSplit(selectedGift.coins);
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-xl bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
             {recipientAvatar && (
               <img
@@ -94,11 +100,11 @@ export const YtGiftModal: React.FC<YtGiftModalProps> = ({
             )}
             <div className="min-w-0">
               <h3 className="text-base font-extrabold text-zinc-950 truncate flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-[#DC2626] shrink-0" />
-                <span>Send Peace Gift to {recipientName}</span>
+                <Sparkles className="w-4 h-4 text-[#16A34A] shrink-0" />
+                <span>Send Peace Gift · {recipientName}</span>
               </h3>
               <p className="text-xs text-zinc-500 truncate">
-                {contextLabel || '1 Coin = 2 Taka / $0.015 · Host gets 60% Beans · App gets 40%'}
+                {contextLabel || 'Click any gift to send · Host 60% Beans · Peaceverse24 40%'}
               </p>
             </div>
           </div>
@@ -106,18 +112,19 @@ export const YtGiftModal: React.FC<YtGiftModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-600 cursor-pointer"
+            className="w-10 h-10 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-700 cursor-pointer shrink-0"
+            aria-label="Close Gift Panel"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Balance + Tier Tabs */}
-        <div className="px-5 pt-3 pb-2 bg-zinc-50 border-b border-zinc-200 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold text-zinc-800">
+        <div className="px-4 sm:px-5 pt-3 pb-2.5 bg-zinc-50 border-b border-zinc-200 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-zinc-950 tabular-nums">
               <Coins className="w-4 h-4 text-[#16A34A]" />
-              <span>Your Balance: {userCoins.toLocaleString()} Coins</span>
+              <span>Coin Balance: {userCoins.toLocaleString()} Coins</span>
             </div>
             <button
               type="button"
@@ -125,22 +132,22 @@ export const YtGiftModal: React.FC<YtGiftModalProps> = ({
                 onClose();
                 onOpenWallet();
               }}
-              className="px-3 py-1.5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              className="h-8 px-3.5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
-              <span>+ Buy Coins</span>
-              <ArrowRight className="w-3 h-3" />
+              <span>+ Buy Peace Coins</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {TIER_TABS.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setSelectedTier(t.id)}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`h-8 px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   selectedTier === t.id
-                    ? 'bg-[#DC2626] text-white'
+                    ? 'bg-[#16A34A] text-white'
                     : 'bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-100'
                 }`}
               >
@@ -150,61 +157,65 @@ export const YtGiftModal: React.FC<YtGiftModalProps> = ({
           </div>
         </div>
 
-        {/* 20 Gifts Grid */}
-        <div className="p-4 overflow-y-auto grid grid-cols-3 sm:grid-cols-4 gap-2.5">
-          {visibleGifts.map((gift) => {
-            const active = selectedGift.id === gift.id;
-            const priceLabel = formatCoinPrice(gift.coins, region === 'BD');
-            return (
-              <button
-                key={gift.id}
-                type="button"
-                onClick={() => {
-                  setSelectedGift(gift);
-                  setErrorMsg(null);
-                }}
-                className={`p-2.5 rounded-2xl border text-center flex flex-col items-center justify-between gap-1 cursor-pointer transition-all ${
-                  active
-                    ? 'border-[#DC2626] bg-red-50/70 ring-2 ring-[#DC2626]/20 scale-[1.02]'
-                    : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50'
-                }`}
-              >
-                <span className="text-2xl leading-none mt-0.5">{gift.icon}</span>
-                <span className="text-[11px] font-bold text-zinc-900 leading-tight line-clamp-1">
-                  {gift.name}
-                </span>
-                <span className="text-[11px] font-extrabold text-[#DC2626]">
-                  {gift.coins.toLocaleString()} Coins
-                </span>
-                <span className="text-[10px] text-zinc-500 font-medium">
-                  {priceLabel}
-                </span>
-              </button>
-            );
-          })}
+        {/* 20 Gifts in 2 Horizontal Swipeable Rows (Click gift = instant send animation) */}
+        <div className="p-4 bg-white">
+          <div className="grid grid-rows-2 grid-flow-col auto-cols-[108px] sm:auto-cols-[114px] gap-2.5 overflow-x-auto pb-2 snap-x">
+            {visibleGifts.map((gift) => {
+              const active = selectedGift.id === gift.id;
+              const isSending = sendingId === gift.id;
+              const canAfford = userCoins >= gift.coins;
+              return (
+                <button
+                  key={gift.id}
+                  type="button"
+                  disabled={Boolean(sendingId)}
+                  onClick={() => void triggerSendGift(gift)}
+                  className={`snap-start p-2.5 rounded-2xl border text-center flex flex-col items-center justify-center gap-1 cursor-pointer transition-all min-h-[108px] ${
+                    isSending
+                      ? 'border-[#16A34A] bg-emerald-50 scale-95'
+                      : active
+                      ? 'border-[#16A34A] bg-emerald-50/70 ring-2 ring-[#16A34A]/20'
+                      : 'border-zinc-200 bg-white hover:border-[#16A34A]/60 hover:bg-zinc-50'
+                  } ${!canAfford ? 'opacity-85' : ''}`}
+                >
+                  <span className="text-3xl leading-none">{gift.icon}</span>
+                  <span className="text-[11px] font-extrabold text-zinc-950 leading-tight line-clamp-1 mt-0.5">
+                    {gift.name}
+                  </span>
+                  <span className="text-[11px] font-extrabold text-[#16A34A] tabular-nums">
+                    {gift.coins.toLocaleString()} {gift.coins === 1 ? 'Coin' : 'Coins'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-zinc-500 text-center mt-1">
+            যেকোনো গিফটে ক্লিক করলেই সাথে সাথে সেন্ড অ্যানিমেশন চলবে · Swipe left/right for all 20 gifts
+          </p>
         </div>
 
-        {/* Footer Send Action */}
-        <div className="p-4 border-t border-zinc-200 bg-white space-y-2.5">
-          <div className="flex items-center justify-between text-xs text-zinc-600 px-1">
-            <span>
-              Selected: <strong className="text-zinc-950">{selectedGift.icon} {selectedGift.name}</strong>
-            </span>
-            <span>
-              Host <strong className="text-[#16A34A]">{split.hostBeans.toLocaleString()} Beans (60%)</strong> · App {split.appCoins.toLocaleString()} (40%)
-            </span>
-          </div>
-
+        {/* Optional Note + Feedback Footer */}
+        <div className="px-4 pb-4 pt-2 border-t border-zinc-200 bg-zinc-50 space-y-2.5">
           {sentFeedback && (
-            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 text-[#16A34A]" />
               <span>{sentFeedback}</span>
             </div>
           )}
 
           {errorMsg && (
-            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-[#DC2626] text-xs font-bold">
-              {errorMsg}
+            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-between gap-2">
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWallet();
+                }}
+                className="px-3 py-1 rounded-lg bg-[#16A34A] text-white text-[11px] font-extrabold whitespace-nowrap cursor-pointer"
+              >
+                Buy Coins
+              </button>
             </div>
           )}
 
@@ -213,22 +224,22 @@ export const YtGiftModal: React.FC<YtGiftModalProps> = ({
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Write a peaceful dua or comment (optional)..."
+              placeholder="Write a Dua / Mashallah note (optional)..."
               maxLength={80}
-              className="flex-1 h-11 px-3.5 rounded-xl bg-zinc-100 border border-zinc-200 text-xs text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:border-[#16A34A] focus:bg-white"
+              className="flex-1 h-10 px-3.5 rounded-xl bg-white border border-zinc-200 text-xs text-zinc-950 placeholder:text-zinc-500 focus:outline-none focus:border-[#16A34A]"
             />
             <button
               type="button"
-              onClick={handleSend}
-              className={`h-11 px-5 rounded-xl font-bold text-sm text-white shrink-0 cursor-pointer transition-colors ${
-                insufficient
-                  ? 'bg-zinc-900 hover:bg-zinc-800'
-                  : 'bg-[#DC2626] hover:bg-[#B91C1C]'
-              }`}
+              onClick={() => void triggerSendGift(selectedGift)}
+              className="h-10 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold whitespace-nowrap cursor-pointer shrink-0"
             >
-              {insufficient ? 'Buy Coins' : `Send (${selectedGift.coins.toLocaleString()})`}
+              Send {selectedGift.icon} ({selectedGift.coins.toLocaleString()})
             </button>
           </div>
+
+          <p className="text-[11px] text-zinc-500 text-center">
+            Selected: {selectedGift.name} · Host {split.hostBeans.toLocaleString()} Beans (60%) / Peaceverse24 {split.appCoins.toLocaleString()} (40%)
+          </p>
         </div>
       </div>
     </div>

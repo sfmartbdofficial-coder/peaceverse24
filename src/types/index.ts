@@ -298,6 +298,7 @@ export interface GoldenCashoutRequest {
     | 'bank'
     | 'paypal'
     | 'payoneer'
+    | 'wise'
     | 'visa_mastercard'
     | 'google_play'
     | 'apple_pay';

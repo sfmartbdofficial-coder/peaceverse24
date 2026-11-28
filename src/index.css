@@ -163,6 +163,54 @@
   animation: peaceRedirectProgress 2.2s ease-out forwards;
 }
 
+@keyframes giftRoseFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(36px) scale(0.7) rotate(-10deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.15) rotate(6deg);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-48px) scale(1.05) rotate(-6deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-90px) scale(0.85) rotate(8deg);
+  }
+}
+
+@keyframes monsterRoarPulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  42% {
+    transform: scale(0.96);
+  }
+  62% {
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-gift-float {
+  animation: giftRoseFloat 2.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-lion-roar {
+  animation: monsterRoarPulse 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* ==========================================================================
    Peaceverse24 Persistent Dark Mode Overrides (Only active when html.dark)
    Light mode stays 100% pure white (#FFFFFF) with zero overrides.

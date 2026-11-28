@@ -472,6 +472,7 @@ export default function App() {
   // Golden Gift & Wallet state
   const [selectedGiftPost, setSelectedGiftPost] = useState<PostItem | null>(null);
   const [showGoldenWallet, setShowGoldenWallet] = useState(false);
+  const [walletInitialTab, setWalletInitialTab] = useState<'buy' | 'withdraw'>('buy');
   const [cashoutRequests, setCashoutRequests] = useState<GoldenCashoutRequest[]>(() => {
     try {
       const saved = localStorage.getItem('qalby_golden_cashouts');
@@ -2822,7 +2823,10 @@ export default function App() {
           }}
           onOpenShorts={() => navigateToTab(isShortsTab ? 'home' : 'shorts')}
           isShortsActive={isShortsTab}
-          onOpenWallet={() => setShowGoldenWallet(true)}
+          onOpenWallet={() => {
+            setWalletInitialTab('buy');
+            setShowGoldenWallet(true);
+          }}
           onOpenProfile={() => {
             setStudioTab('videos');
             navigateToTab('profile');
@@ -2869,10 +2873,18 @@ export default function App() {
           <YtPeaceLiveView
             userProfile={effectiveProfile}
             blockedCreatorIds={blockedCreatorIds}
+            followsTick={followsTick}
             onDeductCoinsAndAwardBeans={(coins, isHost) =>
               handleSendPeaceGiftAmount(coins, isHost)
             }
-            onOpenWallet={() => setShowGoldenWallet(true)}
+            onOpenWallet={() => {
+              setWalletInitialTab('buy');
+              setShowGoldenWallet(true);
+            }}
+            onOpenHostWallet={() => {
+              setWalletInitialTab('withdraw');
+              setShowGoldenWallet(true);
+            }}
             onRequestNidVerification={() => {
               setStudioTab('nid');
               navigateToTab('profile');
@@ -2886,6 +2898,20 @@ export default function App() {
                 creatorName: room.hostName,
               })
             }
+            onToggleFollowHost={(hostId, hostName, hostAvatar) => {
+              if (firebaseUser) {
+                void toggleFollowUser(
+                  firebaseUser.uid,
+                  effectiveProfile.name,
+                  effectiveProfile.avatar,
+                  hostId,
+                  hostName,
+                  hostAvatar
+                ).then(() => setFollowsTick((t) => t + 1));
+              } else {
+                setFollowsTick((t) => t + 1);
+              }
+            }}
           />
         ) : currentTab === 'profile' ? (
           /* STUDIO PROFILE TAB: My Videos, Coins, Beans 60%, Withdraw, 18+ NID, Report/Block */
@@ -2898,7 +2924,10 @@ export default function App() {
             isAdmin={isAdmin}
             onBack={() => navigateToTab('home')}
             onWatchVideo={(p) => setWatchingVideoPost(p)}
-            onOpenWallet={() => setShowGoldenWallet(true)}
+            onOpenWallet={() => {
+              setWalletInitialTab('withdraw');
+              setShowGoldenWallet(true);
+            }}
             onOpenAuth={() => setShowAuthModal(true)}
             onUpdateChannel={async (updated: UserProfile) => {
               setUserProfile(updated);
@@ -3048,6 +3077,7 @@ export default function App() {
         }}
         onOpenWallet={() => {
           setSelectedGiftPost(null);
+          setWalletInitialTab('buy');
           setShowGoldenWallet(true);
         }}
       />
@@ -3056,6 +3086,7 @@ export default function App() {
       <YtWalletModal
         isOpen={showGoldenWallet}
         onClose={() => setShowGoldenWallet(false)}
+        initialTab={walletInitialTab}
         userCoins={userProfile.goldenCoins ?? 0}
         userBeans={userProfile.beansBalance ?? userProfile.earnedCoins ?? 0}
         userName={effectiveProfile.name}

@@ -7,6 +7,7 @@ import {
   ArrowDownToLine,
   Sparkles,
   Wallet,
+  ShieldCheck,
 } from 'lucide-react';
 import { GoldenCashoutRequest } from '../../types';
 import {
@@ -14,12 +15,12 @@ import {
   COIN_TO_USD,
   HOST_BEAN_SHARE,
   APP_PLATFORM_SHARE,
-  formatCoinPrice,
+  COIN_PACKAGES,
+  CoinShopPackage,
+  MIN_WITHDRAW_BDT,
+  MIN_WITHDRAW_BEANS,
 } from '../../data/peaceGifts';
-import {
-  useGeoPayment,
-  getPaymentMethodsForRegion,
-} from '../../utils/geoPayment';
+import { useGeoPayment } from '../../utils/geoPayment';
 
 interface YtWalletModalProps {
   isOpen: boolean;
@@ -34,9 +35,29 @@ interface YtWalletModalProps {
     req: Omit<GoldenCashoutRequest, 'id' | 'status'>
   ) => boolean;
   cashoutRequests: GoldenCashoutRequest[];
+  initialTab?: 'buy' | 'withdraw';
 }
 
-const COIN_PACKS = [50, 200, 1000, 5000, 15000, 40000];
+const BUY_METHODS_BD = [
+  { id: 'bkash', label: 'bKash', labelBn: 'বিকাশ' },
+  { id: 'nagad', label: 'Nagad', labelBn: 'নগদ' },
+] as const;
+
+const BUY_METHODS_INTL = [
+  { id: 'google_play', label: 'Google Play Billing', labelBn: 'Google Play' },
+  { id: 'visa_mastercard', label: 'Visa / Mastercard', labelBn: 'Visa / Mastercard' },
+] as const;
+
+const WITHDRAW_METHODS_BD = [
+  { id: 'bkash', label: 'bKash', placeholder: '01XXXXXXXXX (bKash)' },
+  { id: 'nagad', label: 'Nagad', placeholder: '01XXXXXXXXX (Nagad)' },
+  { id: 'bank', label: 'Bank', placeholder: 'Bank Name & Account No.' },
+] as const;
+
+const WITHDRAW_METHODS_INTL = [
+  { id: 'payoneer', label: 'Payoneer', placeholder: 'Payoneer Email (name@email.com)' },
+  { id: 'wise', label: 'Wise', placeholder: 'Wise Email or IBAN' },
+] as const;
 
 export const YtWalletModal: React.FC<YtWalletModalProps> = ({
   isOpen,
@@ -49,254 +70,283 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
   onAddCoins,
   onRequestCashout,
   cashoutRequests,
+  initialTab = 'buy',
 }) => {
   const { region, countryCode, setManualRegion } = useGeoPayment();
-  const [tab, setTab] = useState<'buy' | 'withdraw'>('buy');
-  const [selectedPack, setSelectedPack] = useState<number>(200);
-  const [selectedMethod, setSelectedMethod] = useState<string>('');
+  const [tab, setTab] = useState<'buy' | 'withdraw'>(initialTab);
+  const [selectedPack, setSelectedPack] = useState<CoinShopPackage>(COIN_PACKAGES[0]);
+  const [selectedBuyMethod, setSelectedBuyMethod] = useState<string>('');
+  const [selectedWithdrawMethod, setSelectedWithdrawMethod] = useState<string>('');
   const [buyFeedback, setBuyFeedback] = useState<string | null>(null);
 
-  const [withdrawBeans, setWithdrawBeans] = useState<string>('100');
+  const [withdrawBeans, setWithdrawBeans] = useState<string>(String(MIN_WITHDRAW_BEANS));
   const [withdrawAccount, setWithdrawAccount] = useState<string>('');
   const [withdrawFeedback, setWithdrawFeedback] = useState<string | null>(null);
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
 
-  const regionMethods = getPaymentMethodsForRegion(region);
-  const activeMethodId =
-    selectedMethod && regionMethods.some((m) => m.id === selectedMethod)
-      ? selectedMethod
-      : regionMethods[0]?.id || 'bkash';
+  React.useEffect(() => {
+    if (isOpen) {
+      setTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   if (!isOpen) return null;
 
   const isBD = region === 'BD';
+  const buyMethods = isBD ? BUY_METHODS_BD : BUY_METHODS_INTL;
+  const activeBuyMethod =
+    buyMethods.find((m) => m.id === selectedBuyMethod) || buyMethods[0];
+
+  const withdrawMethods = isBD ? WITHDRAW_METHODS_BD : WITHDRAW_METHODS_INTL;
+  const activeWithdrawMethod =
+    withdrawMethods.find((m) => m.id === selectedWithdrawMethod) || withdrawMethods[0];
+
   const beansValueBdt = Math.round(userBeans * COIN_TO_BDT);
   const beansValueUsd = Number((userBeans * COIN_TO_USD).toFixed(2));
+  const hostPercent = Math.round(HOST_BEAN_SHARE * 100);
+  const appPercent = Math.round(APP_PLATFORM_SHARE * 100);
+
+  // Total estimated gift pool before split so host sees 60% vs 40% clearly
+  const estimatedGrossPool = Math.round(userBeans / HOST_BEAN_SHARE);
+  const peaceverseShare = Math.max(0, estimatedGrossPool - userBeans);
 
   const handleBuyCoins = () => {
-    onAddCoins(selectedPack);
-    const priceLabel = formatCoinPrice(selectedPack, isBD);
+    onAddCoins(selectedPack.coins);
+    const priceLabel = isBD
+      ? `৳${selectedPack.bdt.toLocaleString()}`
+      : `$${selectedPack.usd}`;
     setBuyFeedback(
-      `+${selectedPack.toLocaleString()} Coins added (${priceLabel} via ${
-        regionMethods.find((m) => m.id === activeMethodId)?.label
-      })`
+      `সফলভাবে +${selectedPack.coins.toLocaleString()} Coins যোগ হয়েছে! (${priceLabel} · ${activeBuyMethod.label})`
     );
-    setTimeout(() => setBuyFeedback(null), 3000);
+    window.setTimeout(() => setBuyFeedback(null), 3500);
   };
 
   const handleWithdrawSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setWithdrawError(null);
-    const amount = Math.floor(Number(withdrawBeans));
-    if (!Number.isFinite(amount) || amount < 50) {
-      setWithdrawError('Minimum withdrawal is 50 Beans.');
-      return;
-    }
-    if (amount > userBeans) {
-      setWithdrawError('Insufficient Beans balance.');
-      return;
-    }
-    if (!withdrawAccount.trim()) {
+    const amountBeans = Math.floor(Number(withdrawBeans));
+    const takaAmount = Math.round(amountBeans * COIN_TO_BDT);
+
+    if (!Number.isFinite(amountBeans) || takaAmount < MIN_WITHDRAW_BDT) {
       setWithdrawError(
-        isBD
-          ? 'Enter your bKash or Nagad number.'
-          : 'Enter your Visa/Mastercard or Bank account.'
+        `সর্বনিম্ন উইথড্র ${MIN_WITHDRAW_BDT.toLocaleString()} টাকা (${MIN_WITHDRAW_BEANS} Beans)।`
       );
       return;
     }
-
-    const methodMap: Record<string, GoldenCashoutRequest['paymentMethod']> = {
-      bkash: 'bkash',
-      nagad: 'nagad',
-      visa_mastercard: 'visa_mastercard',
-      google_play: 'bank',
-      apple_pay: 'bank',
-    };
+    if (amountBeans > userBeans) {
+      setWithdrawError('পর্যাপ্ত Beans ব্যালেন্স নেই।');
+      return;
+    }
+    if (!withdrawAccount.trim()) {
+      setWithdrawError(`অনুগ্রহ করে আপনার ${activeWithdrawMethod.label} অ্যাকাউন্ট নম্বর দিন।`);
+      return;
+    }
 
     const moneyAmount = isBD
-      ? Math.round(amount * COIN_TO_BDT)
-      : Number((amount * COIN_TO_USD).toFixed(2));
+      ? takaAmount
+      : Number((amountBeans * COIN_TO_USD).toFixed(2));
 
     const ok = onRequestCashout({
       userId,
       userName,
       userAvatar,
-      coinsAmount: amount,
+      coinsAmount: amountBeans,
       moneyAmount,
       currency: isBD ? 'BDT' : 'USD',
-      paymentMethod: methodMap[activeMethodId] || (isBD ? 'bkash' : 'visa_mastercard'),
+      paymentMethod: activeWithdrawMethod.id as GoldenCashoutRequest['paymentMethod'],
       accountNumber: withdrawAccount.trim(),
       requestedAt: new Date().toISOString(),
     });
 
     if (ok) {
       setWithdrawFeedback(
-        `Withdrawal requested: ${amount.toLocaleString()} Beans (${isBD ? `৳${moneyAmount}` : `$${moneyAmount}`})`
+        `উইথড্র রিকোয়েস্ট সফল! ${amountBeans.toLocaleString()} Beans (${
+          isBD ? `৳${moneyAmount.toLocaleString()}` : `$${moneyAmount}`
+        }) -> ${activeWithdrawMethod.label}`
       );
       setWithdrawAccount('');
-      setTimeout(() => setWithdrawFeedback(null), 3500);
+      window.setTimeout(() => setWithdrawFeedback(null), 4000);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[92vh] text-zinc-950">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between bg-white">
           <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center">
-              <Wallet className="w-5 h-5" />
+            <span className="w-10 h-10 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center">
+              {tab === 'buy' ? <Coins className="w-5 h-5" /> : <Wallet className="w-5 h-5" />}
             </span>
             <div>
-              <h3 className="text-base font-extrabold text-zinc-950">Peaceverse24 Wallet</h3>
+              <h3 className="text-base font-extrabold text-zinc-950">
+                {tab === 'buy' ? 'Buy Peace Coins' : 'Host Wallet & Withdraw'}
+              </h3>
               <p className="text-[11px] text-zinc-500">
-                1 Coin = ৳{COIN_TO_BDT} / ${COIN_TO_USD} · Host {Math.round(HOST_BEAN_SHARE * 100)}% Beans / App {Math.round(APP_PLATFORM_SHARE * 100)}%
+                {tab === 'buy'
+                  ? 'শান্তি কয়েন কিনুন · Instant Balance Update'
+                  : `Host ${hostPercent}% Beans · Peaceverse24 ${appPercent}% · Min ৳${MIN_WITHDRAW_BDT}`}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-600 cursor-pointer"
+            className="w-10 h-10 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-700 cursor-pointer"
+            aria-label="Close Wallet"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Auto-detected Region Switcher & Balances */}
+        {/* Location Selector + Balances + Page Switch */}
         <div className="p-4 bg-zinc-50 border-b border-zinc-200 space-y-3">
           <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-zinc-700">
+            <span className="inline-flex items-center gap-1.5 font-bold text-zinc-800">
               <Globe className="w-3.5 h-3.5 text-[#16A34A]" />
-              <span>Detected: {countryCode} ({isBD ? 'Bangladesh ৳' : 'International $'})</span>
+              <span>
+                {isBD ? `Bangladesh (${countryCode}) · ৳ BDT` : `International (${countryCode}) · $ USD`}
+              </span>
             </span>
-            <div className="inline-flex rounded-full bg-zinc-200 p-0.5">
+            <div className="inline-flex rounded-lg bg-zinc-200 p-0.5">
               <button
                 type="button"
                 onClick={() => setManualRegion('BD')}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
                   isBD ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600'
                 }`}
               >
-                🇧🇩 BD
+                BD (৳)
               </button>
               <button
                 type="button"
                 onClick={() => setManualRegion('INTL')}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
                   !isBD ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600'
                 }`}
               >
-                🌍 Foreign
+                International ($)
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="bg-white rounded-2xl border border-zinc-200 p-3">
-              <p className="text-[11px] font-bold text-zinc-500">My Coins</p>
-              <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1 mt-0.5">
-                <Coins className="w-4 h-4 text-[#DC2626]" />
+              <p className="text-[11px] font-bold text-zinc-500">Your Peace Coins</p>
+              <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1.5 mt-0.5 tabular-nums">
+                <Coins className="w-4 h-4 text-[#16A34A]" />
                 <span>{userCoins.toLocaleString()}</span>
               </p>
             </div>
             <div className="bg-white rounded-2xl border border-emerald-200 p-3">
-              <p className="text-[11px] font-bold text-[#16A34A]">My Beans (60%)</p>
-              <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1 mt-0.5">
+              <p className="text-[11px] font-bold text-[#16A34A]">Host Total Beans (60%)</p>
+              <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1.5 mt-0.5 tabular-nums">
                 <Sparkles className="w-4 h-4 text-[#16A34A]" />
                 <span>{userBeans.toLocaleString()}</span>
               </p>
-              <p className="text-[10px] font-semibold text-zinc-500">
-                ≈ {isBD ? `৳${beansValueBdt.toLocaleString()}` : `$${beansValueUsd}`}
+              <p className="text-[10px] font-semibold text-zinc-500 tabular-nums">
+                ≈ ৳{beansValueBdt.toLocaleString()} / ${beansValueUsd}
               </p>
             </div>
           </div>
 
-          {/* Tabs */}
+          {/* Segmented Page Switch: Coin Shop vs Host Wallet */}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setTab('buy')}
-              className={`h-10 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+              className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
                 tab === 'buy'
-                  ? 'bg-[#DC2626] text-white'
-                  : 'bg-white border border-zinc-200 text-zinc-700'
+                  ? 'bg-[#16A34A] text-white'
+                  : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
               }`}
             >
-              Buy Coins
+              Coin Shop (Buy Coins)
             </button>
             <button
               type="button"
               onClick={() => setTab('withdraw')}
-              className={`h-10 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+              className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
                 tab === 'withdraw'
                   ? 'bg-[#16A34A] text-white'
-                  : 'bg-white border border-zinc-200 text-zinc-700'
+                  : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
               }`}
             >
-              Withdraw Beans (60%)
+              Host Wallet (Withdraw)
             </button>
           </div>
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto space-y-4">
-          {/* Payment Methods */}
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-zinc-600">
-              {isBD
-                ? 'Bangladesh Payment Methods (bKash / Nagad)'
-                : 'International Payment Methods (Google Play / Apple Pay / Visa & Mastercard)'}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {regionMethods.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setSelectedMethod(m.id)}
-                  className={`px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
-                    activeMethodId === m.id
-                      ? 'border-[#16A34A] bg-emerald-50 text-emerald-950'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
-                  }`}
-                >
-                  {m.label} · {m.badge}
-                </button>
-              ))}
-            </div>
-          </div>
-
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
           {tab === 'buy' ? (
+            /* ===================================================== */
+            /* 3. COIN SHOP PAGE: "Buy Peace Coins"                  */
+            /* ===================================================== */
             <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-2.5">
-                {COIN_PACKS.map((coins) => {
-                  const priceLabel = formatCoinPrice(coins, isBD);
-                  const active = selectedPack === coins;
-                  return (
-                    <button
-                      key={coins}
-                      type="button"
-                      onClick={() => setSelectedPack(coins)}
-                      className={`p-3 rounded-2xl border text-center cursor-pointer transition-all ${
-                        active
-                          ? 'border-[#DC2626] bg-red-50/70 ring-2 ring-[#DC2626]/20'
-                          : 'border-zinc-200 hover:bg-zinc-50'
-                      }`}
-                    >
-                      <p className="text-sm font-extrabold text-zinc-950">
-                        {coins.toLocaleString()}
-                      </p>
-                      <p className="text-[10px] font-bold text-zinc-500">Coins</p>
-                      <p className="text-xs font-extrabold text-[#16A34A] mt-1">
-                        {priceLabel}
-                      </p>
-                    </button>
-                  );
-                })}
+              <div>
+                <p className="text-xs font-extrabold text-zinc-900 mb-2">
+                  Select Coin Package · প্যাকেজ বাছাই করুন
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {COIN_PACKAGES.map((pkg) => {
+                    const active = selectedPack.coins === pkg.coins;
+                    return (
+                      <button
+                        key={pkg.coins}
+                        type="button"
+                        onClick={() => setSelectedPack(pkg)}
+                        className={`p-3.5 rounded-2xl border text-left cursor-pointer transition-all relative ${
+                          active
+                            ? 'border-[#16A34A] bg-emerald-50/70 ring-2 ring-[#16A34A]/20'
+                            : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-base font-extrabold text-zinc-950 tabular-nums">
+                            {pkg.coins.toLocaleString()} Coins
+                          </span>
+                          <Coins className="w-4 h-4 text-[#16A34A]" />
+                        </div>
+                        <p className="text-xs font-extrabold text-[#16A34A] mt-1 tabular-nums">
+                          {pkg.bdt.toLocaleString()} Taka / ${pkg.usd}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Payment Options based on Region */}
+              <div className="space-y-2">
+                <p className="text-xs font-extrabold text-zinc-900">
+                  {isBD
+                    ? 'Payment Method (Bangladesh): bKash / Nagad'
+                    : 'Payment Method (International): Google Play / Visa & Mastercard'}
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {buyMethods.map((m) => {
+                    const active = activeBuyMethod.id === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSelectedBuyMethod(m.id)}
+                        className={`h-11 px-3 rounded-xl border text-xs font-extrabold cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                          active
+                            ? 'border-[#16A34A] bg-emerald-50 text-emerald-950 ring-1 ring-[#16A34A]'
+                            : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {buyFeedback && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0 text-[#16A34A]" />
                   <span>{buyFeedback}</span>
                 </div>
@@ -305,48 +355,116 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
               <button
                 type="button"
                 onClick={handleBuyCoins}
-                className="w-full h-12 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-extrabold text-sm cursor-pointer transition-colors"
+                className="w-full h-12 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-extrabold text-sm cursor-pointer transition-colors shadow-sm"
               >
-                Buy {selectedPack.toLocaleString()} Coins (
-                {formatCoinPrice(selectedPack, isBD)})
+                Pay {isBD ? `${selectedPack.bdt.toLocaleString()} Taka` : `$${selectedPack.usd}`} via{' '}
+                {activeBuyMethod.label} ({selectedPack.coins.toLocaleString()} Coins)
               </button>
             </div>
           ) : (
-            <form onSubmit={handleWithdrawSubmit} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">
-                  Beans to Withdraw (Min 50)
-                </label>
-                <input
-                  type="number"
-                  min={50}
-                  max={Math.max(50, userBeans)}
-                  value={withdrawBeans}
-                  onChange={(e) => setWithdrawBeans(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 text-sm font-bold text-zinc-950 focus:outline-none focus:border-[#16A34A]"
-                />
+            /* ===================================================== */
+            /* 4. HOST WALLET: 60% Host / 40% Peaceverse24           */
+            /* ===================================================== */
+            <form onSubmit={handleWithdrawSubmit} className="space-y-4">
+              {/* Revenue Split Transparency Card */}
+              <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-extrabold">
+                  <span className="text-zinc-900">Revenue Split · আয়ের হিসাব</span>
+                  <span className="text-[#16A34A] inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    100% Halal
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2.5 rounded-xl bg-white border border-zinc-200">
+                    <p className="text-[10px] font-bold text-zinc-500">Total Beans</p>
+                    <p className="text-sm font-extrabold text-zinc-950 mt-0.5 tabular-nums">
+                      {userBeans.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <p className="text-[10px] font-bold text-[#16A34A]">
+                      {hostPercent}% for Host
+                    </p>
+                    <p className="text-sm font-extrabold text-zinc-950 mt-0.5 tabular-nums">
+                      {userBeans.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-zinc-200">
+                    <p className="text-[10px] font-bold text-zinc-500">
+                      {appPercent}% Peaceverse24
+                    </p>
+                    <p className="text-sm font-extrabold text-zinc-700 mt-0.5 tabular-nums">
+                      {peaceverseShare.toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-[11px] text-zinc-600 text-center font-medium">
+                  Minimum Withdraw: <strong>1,000 Taka</strong> ({MIN_WITHDRAW_BEANS} Beans) · 1 Bean = 2 Taka
+                </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">
+              {/* Withdraw Payment Method Buttons */}
+              <div className="space-y-2">
+                <p className="text-xs font-extrabold text-zinc-900">
                   {isBD
-                    ? 'bKash / Nagad Number'
-                    : 'Visa/Mastercard or Bank Account Details'}
-                </label>
-                <input
-                  type="text"
-                  value={withdrawAccount}
-                  onChange={(e) => setWithdrawAccount(e.target.value)}
-                  placeholder={isBD ? '01XXXXXXXXX' : 'Card / IBAN / Account'}
-                  className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 text-sm text-zinc-950 focus:outline-none focus:border-[#16A34A]"
-                />
+                    ? 'BD Host Withdraw Method: bKash / Nagad / Bank'
+                    : 'International Host Withdraw Method: Payoneer / Wise'}
+                </p>
+                <div className={`grid gap-2 ${isBD ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  {withdrawMethods.map((m) => {
+                    const active = activeWithdrawMethod.id === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSelectedWithdrawMethod(m.id)}
+                        className={`h-11 px-3 rounded-xl border text-xs font-extrabold cursor-pointer transition-colors ${
+                          active
+                            ? 'border-[#16A34A] bg-emerald-50 text-emerald-950 ring-1 ring-[#16A34A]'
+                            : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-800 mb-1">
+                    Beans (Min {MIN_WITHDRAW_BEANS} = ৳1,000)
+                  </label>
+                  <input
+                    type="number"
+                    min={MIN_WITHDRAW_BEANS}
+                    max={Math.max(MIN_WITHDRAW_BEANS, userBeans)}
+                    value={withdrawBeans}
+                    onChange={(e) => setWithdrawBeans(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 text-sm font-bold text-zinc-950 focus:outline-none focus:border-[#16A34A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-800 mb-1">
+                    {activeWithdrawMethod.label} Account
+                  </label>
+                  <input
+                    type="text"
+                    value={withdrawAccount}
+                    onChange={(e) => setWithdrawAccount(e.target.value)}
+                    placeholder={activeWithdrawMethod.placeholder}
+                    className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 text-sm text-zinc-950 focus:outline-none focus:border-[#16A34A]"
+                  />
+                </div>
               </div>
 
               {withdrawError && (
-                <p className="text-xs font-bold text-[#DC2626]">{withdrawError}</p>
+                <p className="text-xs font-bold text-red-600">{withdrawError}</p>
               )}
               {withdrawFeedback && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0 text-[#16A34A]" />
                   <span>{withdrawFeedback}</span>
                 </div>
@@ -357,7 +475,7 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
                 className="w-full h-12 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <ArrowDownToLine className="w-4 h-4" />
-                <span>Request Withdrawal</span>
+                <span>Withdraw via {activeWithdrawMethod.label} (Min ৳1,000)</span>
               </button>
 
               {cashoutRequests.length > 0 && (
