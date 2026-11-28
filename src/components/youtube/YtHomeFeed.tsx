@@ -127,16 +127,23 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   }, [posts, blockedSet, selectedCategory, searchQuery]);
 
   const shortsList = useMemo(() => {
-    return unblockedVideoPosts.filter(
-      (p) =>
+    return unblockedVideoPosts.filter((p) => {
+      const dur = typeof p.durationSeconds === 'number' ? p.durationSeconds : 0;
+      if (dur > 180) return false;
+      return (
         p.isShort ||
         p.videoKind === 'reel' ||
-        (typeof p.durationSeconds === 'number' && p.durationSeconds >= 15 && p.durationSeconds <= 60)
-    );
+        (dur >= 15 && dur <= 180)
+      );
+    });
   }, [unblockedVideoPosts]);
 
   const mainVideos = useMemo(() => {
-    const nonShorts = unblockedVideoPosts.filter((p) => !p.isShort && p.videoKind !== 'reel');
+    const nonShorts = unblockedVideoPosts.filter((p) => {
+      const dur = typeof p.durationSeconds === 'number' ? p.durationSeconds : 0;
+      if (dur > 180) return true;
+      return !p.isShort && p.videoKind !== 'reel';
+    });
     return nonShorts.length > 0 ? nonShorts : unblockedVideoPosts;
   }, [unblockedVideoPosts]);
 
@@ -171,7 +178,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
               <h2 className="text-base font-extrabold text-zinc-950 tracking-tight">
                 Peace Shorts
               </h2>
-              <span className="text-[11px] font-semibold text-zinc-500">15s – 1 min</span>
+              <span className="text-[11px] font-semibold text-zinc-500">15s - 3m</span>
             </div>
             <button
               type="button"

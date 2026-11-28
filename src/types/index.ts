@@ -66,6 +66,7 @@ export interface PostItem {
   };
   userReaction?: ReactionType | null;
   comments: PostComment[];
+  commentsCount?: number;
   sharesCount: number;
   isSaved?: boolean;
   bgGradient?: string; // For colorful Facebook text posts!

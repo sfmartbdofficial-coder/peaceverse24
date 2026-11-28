@@ -9,6 +9,7 @@ import {
   BUILD_BUNNY_STREAM_API_KEY,
   BUILD_BUNNY_STREAM_CDN_HOST,
 } from './build-env';
+import { handleWorkerAdminRoutes } from './adminHub';
 
 interface WorkerAssetsBinding {
   fetch(request: Request): Promise<Response>;
@@ -1466,6 +1467,9 @@ export default {
       if (url.pathname === '/api/ai/moderate-media' && request.method === 'POST') {
         return handleModerateMedia(request, env);
       }
+
+      const adminRes = await handleWorkerAdminRoutes(request, url, env, JSON_HEADERS);
+      if (adminRes) return adminRes;
 
       if (url.pathname === '/api/geo' && request.method === 'GET') {
         const cfCountry = String(

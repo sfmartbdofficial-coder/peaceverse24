@@ -35,7 +35,7 @@ import { YtWalletModal } from './components/youtube/YtWalletModal';
 import { YtReportBlockModal } from './components/youtube/YtReportBlockModal';
 import { SHOWCASE_VIDEOS } from './data/youtubeShowcase';
 import { PeaceGift, calculateGiftSplit } from './data/peaceGifts';
-import { AdminPortal } from './components/admin/AdminPortal';
+import { AdminMasterHub } from './components/admin/AdminMasterHub';
 import { LegalModal, LegalTabType } from './components/legal/LegalModal';
 import { PWAInstallModal } from './components/pwa/PWAInstallModal';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
@@ -84,6 +84,7 @@ import {
   searchUsersFromFirestore,
   toggleFollowUser,
   isTargetFollowedLocally,
+  setTargetFollowedLocally,
   subscribeToUserFollowsList,
   fetchSentFriendRequestIds,
   sendFriendRequestToUser,
@@ -1545,9 +1546,9 @@ export default function App() {
     });
   };
 
-  // Handle post reaction toggle with Realtime Firestore sync
+  // Handle post reaction toggle with Realtime Firestore sync (supports showcase videos too)
   const handleToggleReaction = (postId: string, reaction: ReactionType) => {
-    const post = posts.find((p) => p.id === postId);
+    const post = posts.find((p) => p.id === postId) || SHOWCASE_VIDEOS.find((p) => p.id === postId);
     const currentReaction = post?.userReaction;
 
     const getCountKey = (r: ReactionType) => {
@@ -1561,35 +1562,38 @@ export default function App() {
       }
     };
 
-    setPosts((prev) =>
-      prev.map((p) => {
-        if (p.id === postId) {
-          const isSameReaction = p.userReaction === reaction;
-          const nextReaction = isSameReaction ? null : reaction;
-          const totalDiff = isSameReaction ? -1 : p.userReaction ? 0 : 1;
-          const nextCounts = { ...p.reactions };
+    const applyReaction = (p: PostItem): PostItem => {
+      const isSameReaction = p.userReaction === reaction;
+      const nextReaction = isSameReaction ? null : reaction;
+      const totalDiff = isSameReaction ? -1 : p.userReaction ? 0 : 1;
+      const nextCounts = { ...p.reactions };
 
-          if (p.userReaction) {
-            const oldKey = getCountKey(p.userReaction);
-            nextCounts[oldKey] = Math.max(0, (nextCounts[oldKey] || 0) - 1);
-          }
-          if (nextReaction) {
-            const newKey = getCountKey(nextReaction);
-            nextCounts[newKey] = (nextCounts[newKey] || 0) + 1;
-          }
+      if (p.userReaction) {
+        const oldKey = getCountKey(p.userReaction);
+        nextCounts[oldKey] = Math.max(0, (nextCounts[oldKey] || 0) - 1);
+      }
+      if (nextReaction) {
+        const newKey = getCountKey(nextReaction);
+        nextCounts[newKey] = (nextCounts[newKey] || 0) + 1;
+      }
 
-          return {
-            ...p,
-            userReaction: nextReaction,
-            reactions: {
-              ...nextCounts,
-              total: Math.max(0, p.reactions.total + totalDiff),
-            },
-          };
-        }
-        return p;
-      })
-    );
+      return {
+        ...p,
+        userReaction: nextReaction,
+        reactions: {
+          ...nextCounts,
+          total: Math.max(0, p.reactions.total + totalDiff),
+        },
+      };
+    };
+
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) => (p.id === postId ? applyReaction(p) : p));
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase ? [...prev, applyReaction(showcase)] : prev;
+    });
 
     // Sync to Firestore
     toggleRealtimeReaction(postId, userProfile.name, userProfile.avatar, reaction, currentReaction);
@@ -1602,11 +1606,15 @@ export default function App() {
     }
   };
 
-  // Handle post save
+  // Handle post save (supports showcase videos too)
   const handleToggleSave = (postId: string) => {
-    setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, isSaved: !p.isSaved } : p))
-    );
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) => (p.id === postId ? { ...p, isSaved: !p.isSaved } : p));
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase ? [...prev, { ...showcase, isSaved: !showcase.isSaved }] : prev;
+    });
   };
 
   // Handle comment submit with Realtime Firestore sync & DOMPurify XSS sanitization
@@ -1624,13 +1632,39 @@ export default function App() {
       likes: 0,
     };
 
-    const existingPost = posts.find((p) => p.id === postId);
+    const existingPost =
+      posts.find((p) => p.id === postId) || SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
 
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === postId ? { ...p, comments: [newComment, ...(p.comments || [])] } : p
-      )
-    );
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) =>
+          p.id === postId
+            ? {
+                ...p,
+                comments: [newComment, ...(p.comments || [])],
+                commentsCount:
+                  typeof p.commentsCount === 'number'
+                    ? p.commentsCount + 1
+                    : (p.comments?.length ?? 0) + 1,
+              }
+            : p
+        );
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase
+        ? [
+            ...prev,
+            {
+              ...showcase,
+              comments: [newComment, ...(showcase.comments || [])],
+              commentsCount:
+                typeof showcase.commentsCount === 'number'
+                  ? showcase.commentsCount + 1
+                  : (showcase.comments?.length ?? 0) + 1,
+            },
+          ]
+        : prev;
+    });
 
     addRealtimeComment(postId, newComment, existingPost?.author.name, existingPost);
     logUserActivity(
@@ -1641,11 +1675,17 @@ export default function App() {
   };
 
   const handleSharePost = (postId: string) => {
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === postId ? { ...p, sharesCount: (p.sharesCount || 0) + 1 } : p
-      )
-    );
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) =>
+          p.id === postId ? { ...p, sharesCount: (p.sharesCount || 0) + 1 } : p
+        );
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase
+        ? [...prev, { ...showcase, sharesCount: (showcase.sharesCount || 0) + 1 }]
+        : prev;
+    });
     logUserActivity(userProfile.id, 'Share', `পোস্ট শেয়ার করেছেন`);
   };
 
@@ -2445,15 +2485,18 @@ export default function App() {
 
   const handleToggleSubscribeCreator = React.useCallback(
     (post: PostItem) => {
+      const targetId = post.authorId || post.author.name;
       if (!firebaseUser) {
-        setShowAuthModal(true);
+        const current = isTargetFollowedLocally(targetId, post.author.name);
+        setTargetFollowedLocally(!current, targetId, post.author.name);
+        setFollowsTick((t) => t + 1);
         return;
       }
       void toggleFollowUser(
         firebaseUser.uid,
         effectiveProfile.name,
         effectiveProfile.avatar,
-        post.authorId || post.author.name,
+        targetId,
         post.author.name,
         post.author.avatar
       ).then(() => {
@@ -2548,48 +2591,28 @@ export default function App() {
     setBackupReminderDismissed(true);
   };
 
-  // Hide /admin route from public: if (!isAdmin) redirect to /
-  const hasAdminConfig = Boolean(getAuthorizedAdminEmail());
-  const isAdmin =
-    isAuthorizedAdminUser(firebaseUser) ||
-    (!hasAdminConfig && Boolean(firebaseUser?.emailVerified));
+  // Only explicit authorized owner email shows any Admin link inside Profile Studio
+  const isAdmin = isAuthorizedAdminUser(firebaseUser);
 
-  useEffect(() => {
-    if (!isAuthChecking && showAdminPortal && !isAdmin) {
-      window.history.replaceState({}, '', '/');
-      setShowAdminPortal(false);
-      setCurrentPath('/');
-    }
-  }, [isAuthChecking, showAdminPortal, isAdmin]);
-
-  // 1. Standalone Master Admin Panel (/admin, #admin, #asol-admin-secret, ?panel=admin)
-  if (showAdminPortal && !isAuthChecking && isAdmin) {
+  // 1. Secret /admin Page (Shows strict Email + Password Login Gate until Owner authenticates)
+  if (showAdminPortal) {
     return (
-      <>
-        <AdminPortal
-          onBackToApp={() => {
-            goAppBack(() => {
-              setShowAdminPortal(false);
-              navigateToPath(firebaseUser ? '/home' : '/');
-            });
-          }}
-          firebaseUser={firebaseUser}
-          onOpenAuthModal={() => setShowAuthModal(true)}
-          posts={posts}
-          onAddPostToFeed={handlePostCreated}
-          onDeletePostFromFeed={handleDeletePost}
-          onModeratePost={handleModeratePost}
-          goldenCashoutRequests={cashoutRequests}
-          onApproveGoldenCashout={handleApproveGoldenCashout}
-          onRejectGoldenCashout={handleRejectGoldenCashout}
-          userProfile={effectiveProfile}
-          onBroadcastNotification={addLocalBroadcastNotification}
-        />
-        <FirebaseAuthModal
-          isOpen={showAuthModal}
-          onClose={() => setShowAuthModal(false)}
-        />
-      </>
+      <AdminMasterHub
+        onBackToApp={() => {
+          goAppBack(() => {
+            setShowAdminPortal(false);
+            navigateToPath(firebaseUser ? '/home' : '/');
+          });
+        }}
+        firebaseUser={firebaseUser}
+        posts={posts}
+        goldenCashoutRequests={cashoutRequests}
+        onApproveGoldenCashout={handleApproveGoldenCashout}
+        onRejectGoldenCashout={handleRejectGoldenCashout}
+        onModeratePost={handleModeratePost}
+        onBroadcastNotification={addLocalBroadcastNotification}
+        userProfile={effectiveProfile}
+      />
     );
   }
 
@@ -2857,7 +2880,7 @@ export default function App() {
             onToggleSave={handleToggleSave}
             onShare={handleNativeShareVideo}
             onAddComment={handleAddComment}
-            onOpenGift={(p) => requireAuthOrRun(() => setSelectedGiftPost(p))}
+            onOpenGift={(p) => setSelectedGiftPost(p)}
             onOpenReportBlock={(p) =>
               setReportTarget({
                 targetType: 'short',

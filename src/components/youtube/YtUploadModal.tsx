@@ -80,11 +80,13 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (isOpen) {
       setStep(initialMode);
       setErrorMsg(null);
+      setInfoMsg(null);
     }
   }, [isOpen, initialMode]);
 
@@ -94,6 +96,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
 
   const handleVideoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg(null);
+    setInfoMsg(null);
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('video/')) {
@@ -101,11 +104,17 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
       return;
     }
     const dur = await readVideoDuration(file);
-    if (isShortMode && dur > 0 && (dur < 15 || dur > 60)) {
+    if (isShortMode && dur > 0 && dur < 15) {
       setErrorMsg(
-        `Peace Shorts must be 15 sec to 1 min (detected ${Math.round(dur)}s). Switch to "Upload Video" for longer videos.`
+        `Peace Shorts must be 15s - 3m (detected ${Math.round(dur)}s).`
       );
       return;
+    }
+    if (isShortMode && dur > 180) {
+      setStep('video');
+      setInfoMsg(
+        `Video duration is ${formatSeconds(dur)} (over 3 minutes) — automatically set as Long Video.`
+      );
     }
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
     setVideoFile(file);
@@ -164,6 +173,8 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         .map((t) => (t.startsWith('#') ? t : `#${t}`))
         .slice(0, 8);
 
+      const finalIsShort = isShortMode && !(videoDurationSec > 180);
+
       const newPost: PostItem = {
         id: `pv-vid-${Date.now()}`,
         authorId: userProfile.id,
@@ -181,10 +192,20 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         mediaType: 'video',
         mediaUrl: uploadedVideoUrl,
         thumbnailUrl: uploadedThumbUrl,
-        duration: videoDurationSec > 0 ? formatSeconds(videoDurationSec) : isShortMode ? '0:45' : '02:30',
-        durationSeconds: videoDurationSec > 0 ? Math.round(videoDurationSec) : isShortMode ? 45 : 150,
-        videoKind: isShortMode ? 'reel' : 'long',
-        isShort: isShortMode,
+        duration:
+          videoDurationSec > 0
+            ? formatSeconds(videoDurationSec)
+            : finalIsShort
+            ? '0:45'
+            : '03:30',
+        durationSeconds:
+          videoDurationSec > 0
+            ? Math.round(videoDurationSec)
+            : finalIsShort
+            ? 45
+            : 210,
+        videoKind: finalIsShort ? 'reel' : 'long',
+        isShort: finalIsShort,
         category: CATEGORY_MAP[category] || 'Community',
         hashtags: tags,
         viewsCount: 1,
@@ -229,7 +250,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
               {step === 'choose'
                 ? 'Create on Peaceverse24'
                 : isShortMode
-                ? 'Upload Peace Short (15s – 1 min)'
+                ? 'Upload Peace Short (15s - 3m)'
                 : 'Upload Peace Video'}
             </h3>
           </div>
@@ -274,7 +295,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
               <div>
                 <p className="text-sm font-extrabold text-zinc-950">Upload Peace Short</p>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Vertical swipe-up short video · 15 sec to 1 min
+                  Peace Shorts (15s - 3m) · Over 3m becomes Long Video automatically
                 </p>
               </div>
             </button>
@@ -307,6 +328,12 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 <span>{errorMsg}</span>
               </div>
             )}
+            {infoMsg && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[#16A34A] text-xs font-bold flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{infoMsg}</span>
+              </div>
+            )}
 
             {/* Video Picker */}
             <label className="block border-2 border-dashed border-zinc-300 hover:border-[#16A34A] rounded-2xl p-4 text-center cursor-pointer transition-colors bg-zinc-50">
@@ -334,7 +361,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 <div className="py-4 space-y-1.5">
                   <Upload className="w-7 h-7 text-[#DC2626] mx-auto" />
                   <p className="text-sm font-extrabold text-zinc-900">
-                    Choose {isShortMode ? 'Short Video (15s–1 min)' : 'Video File'}
+                    Choose {isShortMode ? 'Short Video (15s - 3m)' : 'Video File'}
                   </p>
                   <p className="text-xs text-zinc-500">MP4, MOV, WebM · Halal &amp; Peaceful only</p>
                 </div>

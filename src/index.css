@@ -211,6 +211,22 @@
   animation: monsterRoarPulse 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes shortKenBurns {
+  0% {
+    transform: scale(1) translateY(0%);
+  }
+  50% {
+    transform: scale(1.08) translateY(-1.5%);
+  }
+  100% {
+    transform: scale(1) translateY(0%);
+  }
+}
+
+.animate-short-kenburns {
+  animation: shortKenBurns 18s ease-in-out infinite;
+}
+
 /* ==========================================================================
    Peaceverse24 Persistent Dark Mode Overrides (Only active when html.dark)
    Light mode stays 100% pure white (#FFFFFF) with zero overrides.

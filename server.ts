@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { registerAdminHubRoutes } from './server/adminHub';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2853,6 +2854,8 @@ app.all('/api/media/:filename', async (req, res, next) => {
   if (req.method === 'HEAD') return res.end();
   return fs.createReadStream(resolvedPath).pipe(res);
 });
+
+registerAdminHubRoutes(app);
 
 async function startServer() {
   const httpServer = http.createServer(app);
