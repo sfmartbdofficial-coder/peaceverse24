@@ -5,6 +5,7 @@ import { UserProfile } from '../../types';
 
 interface YtTopHeaderProps {
   userProfile: UserProfile;
+  isAuthenticated?: boolean;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSearchSubmit?: () => void;
@@ -13,10 +14,12 @@ interface YtTopHeaderProps {
   isShortsActive?: boolean;
   onOpenWallet: () => void;
   onOpenProfile: () => void;
+  onOpenAuth?: () => void;
 }
 
 export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   userProfile,
+  isAuthenticated = false,
   searchQuery,
   onSearchChange,
   onSearchSubmit,
@@ -25,6 +28,7 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   isShortsActive,
   onOpenWallet,
   onOpenProfile,
+  onOpenAuth,
 }) => {
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
 
@@ -98,11 +102,22 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 <span>{(userProfile.goldenCoins ?? 0).toLocaleString()}</span>
               </button>
 
+              {!isAuthenticated && onOpenAuth ? (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="h-9 px-3.5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+                >
+                  Sign in
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 onClick={onOpenProfile}
                 className="w-9 h-9 rounded-full overflow-hidden border-2 border-[#16A34A]/40 hover:border-[#16A34A] transition-colors cursor-pointer shrink-0"
-                aria-label="My Studio Profile"
+                aria-label="Your Channel & Studio"
+                title={userProfile.email ? `${userProfile.name} (${userProfile.email})` : userProfile.name}
               >
                 <img
                   src={userProfile.avatar}

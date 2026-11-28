@@ -1712,9 +1712,6 @@ export async function registerWithEmail(
     emitApiKeyEnvWarning();
     throw new Error('Firebase API key missing. Set API keys in Vercel Environment Variables, not in code.');
   }
-  if (!otpVerificationToken || !otpVerificationToken.trim()) {
-    throw new Error('Email OTP verification is required before creating an account.');
-  }
   const cleanDisplayName = sanitizeInput(displayName.trim()) || email.split('@')[0];
   await ensurePersistentAuthSession();
   const res = await createUserWithEmailAndPassword(auth, email.trim(), pass);
@@ -1743,7 +1740,7 @@ export async function registerWithEmail(
       (res.user.email ? res.user.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') : `user${res.user.uid.slice(0, 6)}`);
     const resolvedAvatar =
       res.user.photoURL ||
-      `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}&backgroundColor=1877f2,0ea5e9,3b82f6`;
+      `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}&backgroundColor=dc2626,16a34a`;
 
     const normalizedEmail = (res.user.email || email).trim().toLowerCase();
     const emailHash = await sha256Hex(normalizedEmail);
@@ -1762,7 +1759,7 @@ export async function registerWithEmail(
           transliteratedName: transliterateBnToEn(cleanName),
           email: res.user.email,
           ...(emailHash ? { emailHash } : {}),
-          emailOtpVerified: true,
+          emailOtpVerified: Boolean(otpVerificationToken?.trim()),
           friendsCount: 0,
           avatar: trimOversizedImageForFirestore(resolvedAvatar),
           createdAt: new Date(nowMs).toISOString(),

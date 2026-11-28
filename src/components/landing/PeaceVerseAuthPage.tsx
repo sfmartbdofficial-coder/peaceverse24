@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Mail,
   Lock,
@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Tv,
 } from 'lucide-react';
 import {
   loginWithGoogle,
@@ -17,90 +18,9 @@ import {
   registerWithEmail,
   resetPassword,
   logoutUser,
-  activeFirebaseProjectId,
 } from '../../lib/firebase';
-import { PeaceDoveEmblem } from './PeaceDoveEmblem';
-import { maskEmailAddress } from '../../utils/privacyMask';
-import { loadPeaceSettings } from '../../utils/settingsStorage';
-import { TurnstileCaptchaPlaceholder } from '../auth/TurnstileCaptchaPlaceholder';
-import { StepByStepSignUpForm, StepSignUpPayload, SignUpWizardStep } from '../auth/StepByStepSignUpForm';
+import { Peaceverse24Logo } from '../youtube/Peaceverse24Logo';
 import { sanitizeInput } from '../../utils/security';
-import { requestEmailOtp, verifyEmailOtp } from '../../utils/emailOtp';
-
-const DISPOSABLE_EMAIL_DOMAINS = new Set([
-  'mailinator.com',
-  'tempmail.com',
-  '10minutemail.com',
-  'yopmail.com',
-  'fake.com',
-  'fakeemail.com',
-  'dispostable.com',
-  'trashmail.com',
-  'guerrillamail.com',
-  'generator.email',
-  'sharklasers.com',
-  'getairmail.com',
-  'throwawaymail.com',
-]);
-
-const COMMON_TYPOS: Record<string, string> = {
-  'gmial.com': 'gmail.com',
-  'gamil.com': 'gmail.com',
-  'gmaill.com': 'gmail.com',
-  'gmai.com': 'gmail.com',
-  'yaho.com': 'yahoo.com',
-  'yahooo.com': 'yahoo.com',
-  'hotmial.com': 'hotmail.com',
-  'hotmaill.com': 'hotmail.com',
-  'outlok.com': 'outlook.com',
-};
-
-function validateEmail(rawEmail: string): { isValid: boolean; message: string | null } {
-  const val = rawEmail.trim();
-  if (!val) return { isValid: true, message: null };
-
-  if (!val.includes('@')) {
-    return { isValid: false, message: 'আপনার ইমেইলটি সঠিক নয় (@ চিহ্ন নেই)' };
-  }
-
-  const parts = val.split('@');
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    return { isValid: false, message: 'আপনার ইমেইলটি সঠিক নয়' };
-  }
-
-  const [username, domain] = parts;
-  const domainLower = domain.toLowerCase();
-
-  if (username.length < 2) {
-    return { isValid: false, message: 'আপনার ইমেইলটি সঠিক নয় (ইউজারনেম খুব ছোট)' };
-  }
-
-  if (!domain.includes('.')) {
-    return { isValid: false, message: 'আপনার ইমেইলটি সঠিক নয় (ডোমেইন অসম্পূর্ণ)' };
-  }
-
-  const domainParts = domain.split('.');
-  const tld = domainParts[domainParts.length - 1];
-  if (!tld || tld.length < 2) {
-    return { isValid: false, message: 'আপনার ইমেইলটি সঠিক নয় (ভুল ডোমেইন এক্সটেনশন)' };
-  }
-
-  if (DISPOSABLE_EMAIL_DOMAINS.has(domainLower)) {
-    return { isValid: false, message: 'আপনার ইমেইলটি সঠিক নয় (অস্থায়ী বা ভুয়া ইমেইল গ্রহণযোগ্য নয়)' };
-  }
-
-  if (COMMON_TYPOS[domainLower]) {
-    return { isValid: false, message: `আপনার ইমেইলটি সঠিক নয় (আপনি কি @${COMMON_TYPOS[domainLower]} বোঝাতে চেয়েছেন?)` };
-  }
-
-  // Standard email format
-  const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
-  if (!emailRegex.test(val)) {
-    return { isValid: false, message: 'আপনার ইমেইলটি সঠিক নয়' };
-  }
-
-  return { isValid: true, message: null };
-}
 
 interface PeaceVerseAuthPageProps {
   initialMode?: 'login' | 'signup' | 'forgot';
@@ -118,64 +38,40 @@ export const PeaceVerseAuthPage: React.FC<PeaceVerseAuthPageProps> = ({
   onLogout,
 }) => {
   const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>(initialMode);
+  const [channelName, setChannelName] = useState('');
   const [email, setEmail] = useState('');
-  const [emailTouched, setEmailTouched] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [wizardStep, setWizardStep] = useState<SignUpWizardStep>(1);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [otpChallenge, setOtpChallenge] = useState<{
-    purpose: '2fa';
-    email: string;
-    inputCode: string;
-  } | null>(null);
-  const [turnstileVerified, setTurnstileVerified] = useState(false);
 
   useEffect(() => {
     setMode(initialMode);
     setErrorMsg('');
     setSuccessMsg('');
-    setOtpChallenge(null);
-    setWizardStep(1);
   }, [initialMode]);
 
-  const normalizeIdentifierToEmail = (input: string) => {
-    const trimmed = input.trim();
-    if (trimmed.includes('@')) return trimmed;
-    const digits = trimmed.replace(/[^0-9+]/g, '');
-    if (digits.length >= 6) {
-      return `${digits.replace(/\+/g, '')}@phone.peaceverse.app`;
-    }
-    return trimmed;
-  };
-
-  const emailValidation = useMemo(() => validateEmail(email), [email]);
-  const showEmailError = emailTouched && email.trim().length > 0 && !emailValidation.isValid;
-
-  const mapFirebaseAuthError = (err: any): string => {
-    let msg = err?.message || 'লগইন করার সময় একটি সমস্যা হয়েছে।';
+  const mapAuthError = (err: any): string => {
     const code = err?.code || '';
+    const msg = err?.message || '';
     if (
       code === 'auth/wrong-password' ||
       code === 'auth/invalid-credential' ||
-      msg.includes('auth/invalid-credential') ||
-      msg.includes('auth/wrong-password')
+      code === 'auth/user-not-found'
     ) {
-      msg = 'ভুল পাসওয়ার্ড অথবা ভুল ইমেইল! অনুগ্রহ করে আপনার সঠিক পাসওয়ার্ডটি দিন।';
-    } else if (code === 'auth/user-not-found' || msg.includes('auth/user-not-found')) {
-      msg = 'এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি। অনুগ্রহ করে সাইন-আপ করুন।';
-    } else if (code === 'auth/too-many-requests' || msg.includes('auth/too-many-requests')) {
-      msg = 'অনেকবার ভুল পাসওয়ার্ড দেওয়া হয়েছে। সাময়িকভাবে অ্যাকাউন্ট লক করা হয়েছে, কিছুক্ষণ পর আবার চেষ্টা করুন।';
-    } else if (code === 'auth/invalid-email' || msg.includes('auth/invalid-email')) {
-      msg = 'আপনার ইমেইল অ্যাড্রেসটি সঠিক নয়।';
-    } else if (code === 'auth/email-already-in-use' || msg.includes('auth/email-already-in-use')) {
-      msg = 'এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট তৈরি করা হয়েছে। অনুগ্রহ করে লগইন করুন।';
-    } else if (msg.includes('auth/operation-not-allowed')) {
-      msg = `Firebase Email/Password সাইন-ইন চালু নেই। Firebase Console-এ গিয়ে Email/Password এনাবল করুন।`;
+      return 'ভুল ইমেইল অথবা পাসওয়ার্ড! আবার চেষ্টা করুন।';
     }
-    return msg;
+    if (code === 'auth/invalid-email') {
+      return 'সঠিক ইমেইল ঠিকানা লিখুন।';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'এই ইমেইল দিয়ে ইতিমধ্যে একটি চ্যানেল খোলা আছে। অনুগ্রহ করে লগইন করুন।';
+    }
+    if (code === 'auth/weak-password') {
+      return 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের দিন।';
+    }
+    return msg || 'সাইন-ইন করতে সমস্যা হয়েছে।';
   };
 
   const handleGoogleSignIn = async () => {
@@ -184,70 +80,11 @@ export const PeaceVerseAuthPage: React.FC<PeaceVerseAuthPageProps> = ({
     try {
       const user = await loginWithGoogle();
       if (user) {
-        setSuccessMsg(`Welcome, ${user.displayName || 'friend'}!`);
-        setTimeout(() => {
-          onNavigateHome();
-        }, 800);
+        setSuccessMsg(`স্বাগতম, ${user.displayName || 'Channel Creator'}!`);
+        setTimeout(() => onNavigateHome(), 500);
       }
     } catch (err: any) {
-      let msg = err?.message || 'Google Sign-In could not be completed. Please try again.';
-      if (msg.includes('auth/operation-not-allowed')) {
-        msg = `Google Sign-In এই প্রজেক্টে (${activeFirebaseProjectId || 'Unknown'}) চালু নেই। Firebase Console > Authentication > Sign-in method-এ গিয়ে Google এনাবল করুন।`;
-      }
-      setErrorMsg(msg);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleStepSignUpComplete = async (payload: StepSignUpPayload) => {
-    setErrorMsg('');
-    setSuccessMsg('');
-    const cleanCode = payload.otpCode.trim();
-    if (!/^\d{6}$/.test(cleanCode)) {
-      setErrorMsg('আপনার ইমেইলে পাঠানো সঠিক ৬ ডিজিটের কোডটি লিখুন।');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const verifiedRes = await verifyEmailOtp({
-        email: payload.contact,
-        code: cleanCode,
-        purpose: 'signup',
-      });
-
-      const cleanName = sanitizeInput(`${payload.firstName} ${payload.lastName}`);
-      const resolvedEmail = payload.contact.trim().toLowerCase();
-      try {
-        localStorage.setItem(
-          'peaceverse_signup_meta',
-          JSON.stringify({
-            name: cleanName,
-            birthDate: `${payload.dobDay} ${payload.dobMonth} ${payload.dobYear}`,
-            gender: payload.gender,
-            contact: resolvedEmail,
-            verifiedChannel: 'email',
-          })
-        );
-        localStorage.setItem('peaceverse_registered_name', cleanName);
-      } catch {}
-
-      const user = await registerWithEmail(
-        resolvedEmail,
-        payload.password,
-        cleanName,
-        verifiedRes.verificationToken
-      );
-      if (user) {
-        setWizardStep(1);
-        setSuccessMsg('Account created successfully. Opening Home...');
-        setTimeout(() => {
-          onNavigateHome();
-        }, 800);
-      }
-    } catch (err: any) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -257,409 +94,287 @@ export const PeaceVerseAuthPage: React.FC<PeaceVerseAuthPageProps> = ({
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
-
-    setEmailTouched(true);
-    if (!emailValidation.isValid) {
-      setErrorMsg(emailValidation.message || 'আপনার ইমেইলটি সঠিক নয়');
-      return;
-    }
-    if (mode === 'login' && !turnstileVerified) {
-      setErrorMsg('Please verify the Cloudflare Turnstile human check first.');
+    const cleanEmail = sanitizeInput(email.trim());
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorMsg('সঠিক ইমেইল ঠিকানা দিন।');
       return;
     }
 
     setLoading(true);
-
     try {
       if (mode === 'login') {
-        if (!otpChallenge) {
-          const user = await loginWithEmail(email.trim(), password);
-          if (user) {
-            if (loadPeaceSettings().twoFactorEnabled) {
-              await requestEmailOtp({
-                email: email.trim(),
-                purpose: '2fa',
-              });
-              setOtpChallenge({
-                purpose: '2fa',
-                email: email.trim().toLowerCase(),
-                inputCode: '',
-              });
-              setLoading(false);
-              return;
-            }
-            setSuccessMsg('Signed in successfully. Opening Home...');
-            setTimeout(() => {
-              onNavigateHome();
-            }, 600);
-          }
-        } else {
-          if (!/^\d{6}$/.test(otpChallenge.inputCode.trim())) {
-            setErrorMsg('আপনার ইমেইলে পাঠানো ৬ ডিজিটের কোডটি লিখুন।');
-            setLoading(false);
-            return;
-          }
-          await verifyEmailOtp({
-            email: otpChallenge.email,
-            code: otpChallenge.inputCode.trim(),
-            purpose: '2fa',
-          });
-          setOtpChallenge(null);
-          setSuccessMsg('2FA verified! Opening Home...');
-          setTimeout(() => {
-            onNavigateHome();
-          }, 500);
+        const user = await loginWithEmail(cleanEmail, password);
+        if (user) {
+          setSuccessMsg('সফলভাবে লগইন হয়েছে!');
+          setTimeout(() => onNavigateHome(), 450);
         }
-      } else if (mode === 'forgot') {
-        await resetPassword(email.trim());
-        setSuccessMsg('পাসওয়ার্ড রিসেট লিংক আপনার ইমেইলে পাঠানো হয়েছে! অনুগ্রহ করে ইনবক্স চেক করুন।');
+      } else if (mode === 'signup') {
+        const cleanChannel = sanitizeInput(channelName.trim());
+        if (!cleanChannel) {
+          setErrorMsg('আপনার চ্যানেলের নাম লিখুন।');
+          setLoading(false);
+          return;
+        }
+        try {
+          localStorage.setItem('peaceverse_registered_name', cleanChannel);
+        } catch {}
+        const user = await registerWithEmail(cleanEmail, password, cleanChannel);
+        if (user) {
+          setSuccessMsg('আপনার Peaceverse24 চ্যানেল তৈরি হয়েছে!');
+          setTimeout(() => onNavigateHome(), 500);
+        }
+      } else {
+        await resetPassword(cleanEmail);
+        setSuccessMsg('পাসওয়ার্ড রিসেট লিংক আপনার ইমেইলে পাঠানো হয়েছে।');
       }
     } catch (err: any) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapAuthError(err));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen w-full bg-white text-black flex flex-col justify-between py-6 px-4 sm:px-6 relative overflow-hidden">
-      {/* Top Bar with Back to Landing Page */}
-      <header className="w-full max-w-md mx-auto flex items-center justify-between z-10">
+    <div className="min-h-screen w-full bg-white text-zinc-950 flex flex-col justify-between py-6 px-4 sm:px-6">
+      <header className="w-full max-w-md mx-auto flex items-center justify-between">
         <button
+          type="button"
           onClick={() => onNavigateTo('/')}
-          className="flex items-center gap-1.5 text-xs font-semibold text-black bg-[#F0F2F5] hover:bg-[#E4E6EB] px-3.5 py-1.5 rounded-full border border-[#E4E6EB] transition-all active:scale-95 cursor-pointer"
+          className="flex items-center gap-1.5 text-xs font-bold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 px-3.5 py-2 rounded-full transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Home</span>
+          <span>Back</span>
         </button>
 
-        <div className="flex items-center gap-2">
-          {/* Stylized Logo mark */}
-          <div className="w-7 h-7 rounded-lg bg-[#0866FF] flex items-center justify-center p-1 shadow-xs">
-            <svg viewBox="0 0 24 24" className="w-full h-full text-white" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="M12 2L15 8L22 9L17 14L18 21L12 18L6 21L7 14L2 9L9 8L12 2Z" />
-            </svg>
-          </div>
-          <span className="font-extrabold text-base tracking-tight text-[#0866FF]">
-            Peaceverse24.com
-          </span>
-        </div>
+        <Peaceverse24Logo compact onClick={() => onNavigateTo('/')} />
       </header>
 
-      {/* Main Auth Card Container */}
-      <main className="w-full max-w-md mx-auto my-auto z-10 pt-4 pb-6">
-        <div className="relative rounded-3xl p-6 sm:p-8 bg-white border border-[#E4E6EB] shadow-lg">
-          
-          {/* Top Dove Icon Header */}
-          <div className="flex flex-col items-center text-center mb-6">
-            <PeaceDoveEmblem size={88} className="mb-3" />
-            <span className="text-[10px] tracking-wider uppercase font-bold text-[#0866FF] bg-[#E7F3FF] border border-blue-200 px-3 py-0.5 rounded-full mb-2">
-              Positive Global Community
+      <main className="w-full max-w-md mx-auto my-auto py-6">
+        <div className="rounded-3xl p-6 sm:p-8 bg-white border border-zinc-200 shadow-xl space-y-5">
+          <div className="text-center space-y-1">
+            <span className="inline-block text-[10px] tracking-wider uppercase font-extrabold text-[#16A34A] bg-emerald-50 border border-emerald-200 px-3 py-0.5 rounded-full">
+              Email + Your Channel
             </span>
-            <h1 className="text-xl sm:text-2xl font-black text-black tracking-tight">
-              {mode === 'login' && 'Sign in to Peaceverse24.com'}
-              {mode === 'signup' && 'Create a new account'}
-              {mode === 'forgot' && 'Reset Your Password'}
+            <h1 className="text-xl sm:text-2xl font-extrabold text-zinc-950">
+              {mode === 'login' && 'Sign in to Peaceverse24'}
+              {mode === 'signup' && 'Create Your Channel'}
+              {mode === 'forgot' && 'Reset Password'}
             </h1>
-            <p className="text-xs text-[#65676B] mt-1 max-w-xs">
-              {mode === 'login' && 'Welcome back! Connect with your peaceful community worldwide.'}
-              {mode === 'signup' && 'ধাপে ধাপে আপনার নতুন Peaceverse24 অ্যাকাউন্ট তৈরি করুন।'}
-              {mode === 'forgot' && 'Enter your registered email to receive recovery instructions.'}
+            <p className="text-xs text-zinc-500">
+              {mode === 'login' && 'আপনার Email ID দিয়ে লগইন করুন'}
+              {mode === 'signup' && 'কোনো পেইজের ঝামেলা নেই — শুধু ইমেইল ও চ্যানেলের নাম দিন'}
+              {mode === 'forgot' && 'আপনার নিবন্ধিত ইমেইল ঠিকানা দিন'}
             </p>
           </div>
 
-          {/* Active Logged-In User Banner (if opened while already signed in) */}
           {currentUser && (
-            <div className="mb-5 p-3 rounded-2xl bg-[#E7F3FF] border border-blue-200 text-xs flex items-center justify-between gap-3 animate-in fade-in">
+            <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <span className="text-[10px] uppercase font-bold text-[#0866FF] tracking-wider block">বর্তমানে সাইন-ইন আছেন:</span>
-                <p className="font-bold text-black truncate text-xs">
-                  {currentUser.displayName || maskEmailAddress(currentUser.email, true)}
+                <span className="text-[10px] uppercase font-bold text-[#16A34A] block">
+                  Signed in
+                </span>
+                <p className="font-bold text-zinc-950 truncate">
+                  {currentUser.displayName || currentUser.email}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={onNavigateHome}
-                  className="px-3 py-1.5 rounded-xl bg-[#0866FF] hover:bg-blue-600 text-white font-bold text-[11px] shadow-xs transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-[#16A34A] text-white font-bold text-[11px] cursor-pointer"
                 >
-                  হোমে যান
+                  Open Home
                 </button>
                 <button
                   type="button"
                   onClick={async () => {
-                    if (onLogout) {
-                      await onLogout();
-                    } else {
-                      await logoutUser();
-                    }
+                    if (onLogout) await onLogout();
+                    else await logoutUser();
                   }}
-                  className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
-                  title="অন্য আইডি দিয়ে লগইন করতে লগআউট করুন"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#DC2626] text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
                 >
                   <LogOut className="w-3 h-3" />
-                  <span>লগআউট</span>
+                  <span>Out</span>
                 </button>
               </div>
             </div>
           )}
 
-          {/* Feedback Alerts */}
           {errorMsg && (
-            <div className="mb-4 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2.5 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-              <span className="font-medium">{errorMsg}</span>
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-[#DC2626] text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
             </div>
           )}
 
           {successMsg && (
-            <div className="mb-4 p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2.5 animate-in fade-in">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[#16A34A] text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{successMsg}</span>
             </div>
           )}
 
-          {/* 1-Click Google Sign-In (Login Page Only) */}
-          {mode === 'login' && (
-            <div className="mb-4">
+          {mode !== 'forgot' && (
+            <>
               <button
                 type="button"
                 onClick={handleGoogleSignIn}
                 disabled={loading}
-                className="w-full py-2.5 px-4 rounded-xl bg-white border border-[#E4E6EB] text-black hover:bg-[#F0F2F5] font-bold text-xs flex items-center justify-center gap-2.5 shadow-xs active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50"
+                className="w-full h-11 px-4 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-900 hover:bg-zinc-100 font-bold text-xs flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50"
               >
                 <svg className="w-4 h-4" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.7-.06-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
+                  <path fill="#4285F4" d="M22.56 12.25c0-.7-.06-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                 </svg>
-                <span>Continue with Google</span>
+                <span>Continue with Google (Gmail)</span>
               </button>
 
-              <div className="flex items-center gap-3 my-4 text-[11px] text-[#65676B]">
-                <div className="flex-1 h-[1px] bg-[#E4E6EB]" />
-                <span>or use email</span>
-                <div className="flex-1 h-[1px] bg-[#E4E6EB]" />
-              </div>
-            </div>
-          )}
-
-          {/* SEPARATE SIGN UP PAGE: 6-STEP WIZARD */}
-          {mode === 'signup' ? (
-            <div className="space-y-4">
-              <StepByStepSignUpForm
-                step={wizardStep}
-                onStepChange={setWizardStep}
-                onComplete={handleStepSignUpComplete}
-                loading={loading}
-                externalError={errorMsg || null}
-                onClearExternalError={() => setErrorMsg('')}
-              />
-
-              <div className="mt-5 pt-4 border-t border-[#E4E6EB] text-center text-xs text-[#65676B]">
-                <p>
-                  Already have an account?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErrorMsg('');
-                      setSuccessMsg('');
-                      setOtpChallenge(null);
-                      setMode('login');
-                      onNavigateTo('/login');
-                    }}
-                    className="text-[#0866FF] font-bold hover:underline cursor-pointer"
-                  >
-                    Sign In
-                  </button>
-                </p>
-              </div>
-            </div>
-          ) : (
-            /* SEPARATE LOGIN / FORGOT FORM */
-            <>
-              <form onSubmit={handleSubmit} className="space-y-3.5">
-                <div>
-                  <label className="text-[11px] font-semibold text-black mb-1 block">Email Address</label>
-                  <div className="relative flex items-center">
-                    <Mail className="w-4 h-4 text-[#65676B] absolute left-3.5" />
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        if (!emailTouched) setEmailTouched(true);
-                      }}
-                      onBlur={() => setEmailTouched(true)}
-                      placeholder="name@example.com"
-                      className={`w-full bg-[#F0F2F5] border rounded-xl pl-10 pr-3 py-2.5 text-xs text-black placeholder-[#65676B] focus:outline-none transition-colors ${
-                        showEmailError
-                          ? 'border-rose-500 focus:border-rose-600 bg-rose-50'
-                          : 'border-[#E4E6EB] focus:border-[#0866FF]'
-                      }`}
-                    />
-                  </div>
-
-                  {showEmailError && (
-                    <div className="mt-1.5 flex items-center gap-1.5 text-xs text-rose-600 animate-in fade-in">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
-                      <span className="font-semibold">{emailValidation.message || 'আপনার ইমেইলটি সঠিক নয়'}</span>
-                    </div>
-                  )}
-                  {emailTouched && email.trim().length > 0 && emailValidation.isValid && (
-                    <div className="mt-1.5 flex items-center gap-1.5 text-xs text-emerald-700 animate-in fade-in">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                      <span>ইমেইলটি সঠিক ও সক্রিয় ✓</span>
-                    </div>
-                  )}
-                </div>
-
-                {mode !== 'forgot' && (
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] font-semibold text-black">Password</label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setErrorMsg('');
-                          setMode('forgot');
-                        }}
-                        className="text-[10px] text-[#0866FF] hover:underline cursor-pointer"
-                      >
-                        Forgot password?
-                      </button>
-                    </div>
-                    <div className="relative flex items-center">
-                      <Lock className="w-4 h-4 text-[#65676B] absolute left-3.5" />
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড"
-                        className="w-full bg-[#F0F2F5] border border-[#E4E6EB] rounded-xl pl-10 pr-10 py-2.5 text-xs text-black placeholder-[#65676B] focus:outline-none focus:border-[#0866FF] transition-colors"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 p-1 text-[#65676B] hover:text-black transition-colors cursor-pointer"
-                        title={showPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {otpChallenge && otpChallenge.purpose === '2fa' && (
-                  <div className="p-3 rounded-xl bg-[#E7F3FF] border border-blue-200 space-y-2">
-                    <p className="text-xs font-bold text-[#0866FF]">
-                      2FA Email Verification Required
-                    </p>
-                    <p className="text-[11px] text-[#4B4F56]">
-                      আপনার <strong>{otpChallenge.email}</strong> ইমেইলে ৬ ডিজিটের 2FA কোড পাঠানো হয়েছে।
-                    </p>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={otpChallenge.inputCode}
-                      onChange={(e) =>
-                        setOtpChallenge((prev) =>
-                          prev ? { ...prev, inputCode: e.target.value.replace(/\D/g, '') } : prev
-                        )
-                      }
-                      placeholder="Enter 6-digit verification code"
-                      className="w-full bg-white border border-[#E4E6EB] rounded-lg px-3 py-2 text-center font-mono tracking-widest text-sm text-black outline-none focus:border-[#0866FF]"
-                    />
-                  </div>
-                )}
-
-                {mode === 'login' && (
-                  <TurnstileCaptchaPlaceholder
-                    verified={turnstileVerified}
-                    onVerifyChange={(v) => setTurnstileVerified(v)}
-                  />
-                )}
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-[#0866FF] hover:bg-blue-600 active:scale-[0.99] text-white font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-3"
-                >
-                  {loading ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Processing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>
-                        {otpChallenge
-                          ? 'Verify Code'
-                          : mode === 'login'
-                          ? 'Sign In'
-                          : 'Send Reset Link'}
-                      </span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-
-              <div className="mt-5 pt-4 border-t border-[#E4E6EB] text-center space-y-3">
-                {mode === 'login' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErrorMsg('');
-                      setSuccessMsg('');
-                      setWizardStep(1);
-                      setMode('signup');
-                      onNavigateTo('/signup');
-                    }}
-                    className="px-5 py-2.5 bg-[#42B72A] hover:bg-[#36A420] text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-xs"
-                  >
-                    Create new account
-                  </button>
-                ) : (
-                  <p className="text-xs text-[#65676B]">
-                    Remembered your password?{' '}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode('login');
-                        setErrorMsg('');
-                      }}
-                      className="text-[#0866FF] font-bold hover:underline cursor-pointer"
-                    >
-                      Back to Sign In
-                    </button>
-                  </p>
-                )}
+              <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+                <div className="flex-1 h-px bg-zinc-200" />
+                <span>অথবা ইমেইল ব্যবহার করুন</span>
+                <div className="flex-1 h-px bg-zinc-200" />
               </div>
             </>
           )}
+
+          <form onSubmit={handleSubmit} className="space-y-3">
+            {mode === 'signup' && (
+              <div>
+                <label className="text-[11px] font-bold text-zinc-700 mb-1 block">
+                  Channel Name (আপনার চ্যানেলের নাম)
+                </label>
+                <div className="relative flex items-center">
+                  <Tv className="w-4 h-4 text-zinc-400 absolute left-3.5" />
+                  <input
+                    type="text"
+                    required
+                    value={channelName}
+                    onChange={(e) => setChannelName(e.target.value)}
+                    placeholder="যেমন: Peace Islam Studio"
+                    className="w-full h-11 bg-zinc-50 border border-zinc-200 rounded-xl pl-10 pr-3 text-sm text-zinc-950 focus:outline-none focus:border-[#16A34A] focus:bg-white"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="text-[11px] font-bold text-zinc-700 mb-1 block">
+                Email Address (ইমেইল)
+              </label>
+              <div className="relative flex items-center">
+                <Mail className="w-4 h-4 text-zinc-400 absolute left-3.5" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@gmail.com"
+                  className="w-full h-11 bg-zinc-50 border border-zinc-200 rounded-xl pl-10 pr-3 text-sm text-zinc-950 focus:outline-none focus:border-[#DC2626] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            {mode !== 'forgot' && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-zinc-700">Password</label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg('');
+                        setMode('forgot');
+                      }}
+                      className="text-[11px] text-[#DC2626] hover:underline font-semibold cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative flex items-center">
+                  <Lock className="w-4 h-4 text-zinc-400 absolute left-3.5" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড"
+                    className="w-full h-11 bg-zinc-50 border border-zinc-200 rounded-xl pl-10 pr-10 text-sm text-zinc-950 focus:outline-none focus:border-[#DC2626] focus:bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 p-1 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className={`w-full h-11 rounded-xl text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
+                mode === 'signup'
+                  ? 'bg-[#16A34A] hover:bg-[#15803D]'
+                  : 'bg-[#DC2626] hover:bg-[#B91C1C]'
+              }`}
+            >
+              {loading ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <span>
+                    {mode === 'login'
+                      ? 'Sign In'
+                      : mode === 'signup'
+                      ? 'Create My Channel'
+                      : 'Send Reset Link'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+
+          <div className="pt-3 border-t border-zinc-200 text-center text-xs text-zinc-600">
+            {mode === 'login' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg('');
+                  setSuccessMsg('');
+                  setMode('signup');
+                  onNavigateTo('/signup');
+                }}
+                className="font-extrabold text-[#16A34A] hover:underline cursor-pointer"
+              >
+                নতুন চ্যানেল খুলুন (Create Channel) →
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg('');
+                  setSuccessMsg('');
+                  setMode('login');
+                  onNavigateTo('/login');
+                }}
+                className="font-extrabold text-[#DC2626] hover:underline cursor-pointer"
+              >
+                ← Sign In-এ ফিরে যান
+              </button>
+            )}
+          </div>
         </div>
       </main>
 
-      {/* Footer */}
-      <footer className="w-full max-w-md mx-auto text-center text-[11px] text-[#65676B] z-10 space-y-2">
-        <p>© 2026 Peaceverse24.com — World&apos;s Most Peaceful Social Network. All rights reserved.</p>
+      <footer className="w-full max-w-md mx-auto text-center text-[11px] text-zinc-500">
+        <p>© 2026 Peaceverse24 — Peace in Every Video.</p>
       </footer>
     </div>
   );

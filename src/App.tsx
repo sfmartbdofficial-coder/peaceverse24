@@ -19,7 +19,6 @@ import {
   ReactionType,
   UserProfile,
   GoldenCashoutRequest,
-  PageItem,
   NidVerificationData,
   PeaceLiveRoom,
 } from './types';
@@ -36,56 +35,14 @@ import { YtWalletModal } from './components/youtube/YtWalletModal';
 import { YtReportBlockModal } from './components/youtube/YtReportBlockModal';
 import { SHOWCASE_VIDEOS } from './data/youtubeShowcase';
 import { PeaceGift, calculateGiftSplit } from './data/peaceGifts';
-import { FbHeader } from './components/facebook/FbHeader';
-import { FbCreatePostBox } from './components/facebook/FbCreatePostBox';
-import { FbStories } from './components/facebook/FbStories';
-import { FbPostCard } from './components/facebook/FbPostCard';
-import { FbCreatePostModal } from './components/facebook/FbCreatePostModal';
-import { FbCreateStoryModal } from './components/facebook/FbCreateStoryModal';
-import { FbCreateReelModal } from './components/facebook/FbCreateReelModal';
-import { FbTikTokReelsModal } from './components/facebook/FbTikTokReelsModal';
-import { FbLiveModal } from './components/facebook/FbLiveModal';
-import { FbNotificationsView } from './components/facebook/FbNotificationsView';
-import { FbProfileView } from './components/facebook/FbProfileView';
-import { FbMenuView } from './components/facebook/FbMenuView';
-import { FbFriendsView } from './components/facebook/FbFriendsView';
-import { FbMarketplaceView } from './components/facebook/FbMarketplaceView';
-import { FbWatchView } from './components/facebook/FbWatchView';
-import { FbBottomNav } from './components/facebook/FbBottomNav';
-import { FbMessengerModal } from './components/facebook/FbMessengerModal';
-import { FbSavedPostsView } from './components/facebook/FbSavedPostsView';
-import { FbGroupsView } from './components/facebook/FbGroupsView';
-import { FbPagesView } from './components/facebook/FbPagesView';
-import { FbFeedsView } from './components/facebook/FbFeedsView';
-import { FbMemoriesView } from './components/facebook/FbMemoriesView';
-import { FbUserSearchResults } from './components/facebook/FbUserSearchResults';
-import { FbPeopleYouMayKnowSection } from './components/facebook/FbPeopleYouMayKnowSection';
-import { PeaceThreadsView } from './components/facebook/PeaceThreadsView';
-import { PeaceInstaView } from './components/facebook/PeaceInstaView';
-import { PeaceBusinessSuiteView } from './components/facebook/PeaceBusinessSuiteView';
-import { PeaceEditsModal } from './components/facebook/PeaceEditsModal';
-import { HalalGuaranteeModal } from './components/HalalGuaranteeModal';
 import { AdminPortal } from './components/admin/AdminPortal';
-import { SponsoredAdCard } from './components/ads/SponsoredAdCard';
 import { LegalModal, LegalTabType } from './components/legal/LegalModal';
-import { PWAInstallBanner } from './components/pwa/PWAInstallBanner';
 import { PWAInstallModal } from './components/pwa/PWAInstallModal';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 import { installApp } from './hooks/usePWAInstall';
-import { CreatorMonetizationModal } from './components/monetization/CreatorMonetizationModal';
 import { FirebaseAuthModal } from './components/auth/FirebaseAuthModal';
-import { FbGoldenGiftModal } from './components/golden/FbGoldenGiftModal';
-import { GoldenWalletModal } from './components/wallet/GoldenWalletModal';
 import { useLanguage } from './context/LanguageContext';
-import { AdSlot } from './types/admin';
-import {
-  ADMIN_SYNC_EVENT,
-  AdPlacementConfig,
-  loadAdPlacementConfig,
-  loadAdminAds,
-  trackAdClick,
-} from './utils/adminControlStorage';
-import { ArrowLeft, Globe, Users, Lock, Sparkles, Film, Loader2, Zap, Compass, BookOpen, Clock, Bell, BellOff, ShieldAlert, Download } from 'lucide-react';
+import { Loader2, ShieldAlert } from 'lucide-react';
 import { onAuthStateChanged, updateProfile, User as FirebaseUser } from 'firebase/auth';
 import { PeaceVerseLanding } from './components/landing/PeaceVerseLanding';
 import { PeaceVerseAuthPage } from './components/landing/PeaceVerseAuthPage';
@@ -100,8 +57,6 @@ import {
   detectUserGlobalCity,
   fetchPrayerTimesForCity,
   getCachedOrFallbackPrayerSchedule,
-  getDailyQuranVerse,
-  formatPrayerTime12h,
 } from './lib/globalPrayer';
 import { fetchSupabasePosts, fetchSupabaseStories, insertSupabasePost } from './lib/supabase';
 import {
@@ -125,13 +80,8 @@ import {
   syncUserDirectoryProfile,
   invalidateUserDirectoryCache,
   fetchCommunityDirectoryUsers,
-  syncPageToFirestore,
-  fetchOwnedPagesFromFirestore,
-  invalidatePageDirectoryCache,
-  fetchDirectoryPagesFromServer,
   isDefaultGeneratedAvatar,
   searchUsersFromFirestore,
-  searchPagesFromFirestore,
   toggleFollowUser,
   isTargetFollowedLocally,
   subscribeToUserFollowsList,
@@ -234,7 +184,6 @@ export default function App() {
   }, [currentTab]);
   const [searchQuery, setSearchQuery] = useState('');
   const [userSearchResults, setUserSearchResults] = useState<SearchedUserProfile[]>([]);
-  const [pageSearchResults, setPageSearchResults] = useState<PageItem[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
   const [sentFriendRequests, setSentFriendRequests] = useState<Record<string, boolean>>(() =>
     readSentFriendRequestsStore()
@@ -489,78 +438,13 @@ export default function App() {
     }
   }, [adhanEnabled, globalPrayerSchedule, globalCity, playAdhanTone, showAdhanToast]);
 
-  // Active Switched Page State (Matching Facebook Screenshot 3)
-  const [activeSwitchedPage, setActiveSwitchedPage] = useState<PageItem | null>(() => {
-    try {
-      const saved = localStorage.getItem('qalby_switched_page');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return null;
-  });
-  const [selectedPageIdToOpen, setSelectedPageIdToOpen] = useState<string | null>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const urlPageId = params.get('pageId');
-      if (urlPageId) return urlPageId;
-      const savedTab = localStorage.getItem('peaceverse_current_tab_v1');
-      const savedPageId = localStorage.getItem('peaceverse_selected_page_id_v1');
-      if (savedTab === 'pages' && savedPageId) return savedPageId;
-    } catch {}
-    return null;
-  });
-  const [openPageSwitchSheetOnOpen, setOpenPageSwitchSheetOnOpen] = useState(false);
-  const [initialCreatePageName, setInitialCreatePageName] = useState<string | null>(null);
-
+  // Pure YouTube-style: No Facebook Pages — clear any legacy switched-page state
   useEffect(() => {
-    const syncSwitchedPage = () => {
-      try {
-        const saved = localStorage.getItem('qalby_switched_page');
-        setActiveSwitchedPage(saved ? JSON.parse(saved) : null);
-      } catch {
-        setActiveSwitchedPage(null);
-      }
-    };
-    window.addEventListener('peaceverse:switched-page-updated', syncSwitchedPage);
-    window.addEventListener('storage', syncSwitchedPage);
-    return () => {
-      window.removeEventListener('peaceverse:switched-page-updated', syncSwitchedPage);
-      window.removeEventListener('storage', syncSwitchedPage);
-    };
-  }, []);
-
-  const handleCreatePageWithName = (name: string) => {
-    setInitialCreatePageName(name);
-    setSearchQuery('');
-    navigateToTab('pages');
-  };
-
-  const handleSwitchToPage = (
-    page: PageItem,
-    options?: { stayInPage?: boolean; targetTab?: FacebookMainTab }
-  ) => {
-    setActiveSwitchedPage(page);
-    setSelectedPageIdToOpen(page.id);
-    try {
-      localStorage.setItem('qalby_switched_page', JSON.stringify(page));
-      localStorage.setItem('peaceverse_selected_page_id_v1', page.id);
-    } catch {}
-    if (options?.stayInPage) {
-      if (currentTab !== 'pages') {
-        navigateToTab('pages');
-      }
-      return;
-    }
-    navigateToTab(options?.targetTab || 'pages');
-  };
-
-  const handleSwitchToPersonal = () => {
-    setActiveSwitchedPage(null);
-    setSelectedPageIdToOpen(null);
     try {
       localStorage.removeItem('qalby_switched_page');
       localStorage.removeItem('peaceverse_selected_page_id_v1');
     } catch {}
-  };
+  }, []);
   // Google Play Store & Legal Policy Modal state (supports direct hash: #about, #privacy, #terms, #guidelines, #delete-account, #contact)
   const [legalModalTab, setLegalModalTab] = useState<LegalTabType | null>(() => {
     const hash = window.location.hash.replace('#', '');
@@ -808,7 +692,6 @@ export default function App() {
       if (cancelled) return;
       latestObservedUser = usr;
       invalidateUserDirectoryCache();
-      invalidatePageDirectoryCache();
       setFirebaseUser(usr);
       if (usr || authReady) {
         setIsAuthChecking(false);
@@ -817,9 +700,6 @@ export default function App() {
         recordSessionStartIfMissing();
         void fetchCommunityDirectoryUsers(true)
           .then(() => window.dispatchEvent(new Event('peaceverse:directory-hydrated')))
-          .catch(() => {});
-        void fetchDirectoryPagesFromServer()
-          .then(() => window.dispatchEvent(new Event('peaceverse:pages-hydrated')))
           .catch(() => {});
         const savedName = localStorage.getItem('peaceverse_registered_name');
         const emailFallback = usr.email ? usr.email.split('@')[0] : 'Member';
@@ -876,92 +756,6 @@ export default function App() {
             hobbies: sameAccount ? prev.hobbies || [] : [],
           };
         });
-
-        // Merge local + Firestore/server owned pages so Page logos/covers survive updates & logins
-        void (async () => {
-          try {
-            const localRaw = localStorage.getItem('qalby_fb_pages');
-            const localPages: PageItem[] = localRaw ? JSON.parse(localRaw) : [];
-            const usrEmailLower = usr.email ? usr.email.trim().toLowerCase() : '';
-            const ownedLocal = Array.isArray(localPages)
-              ? localPages.filter(
-                  (p) =>
-                    p?.isOwner &&
-                    (!p.ownerUid ||
-                      p.ownerUid === usr.uid ||
-                      (usrEmailLower && p.ownerEmail?.trim().toLowerCase() === usrEmailLower))
-                )
-              : [];
-            const remotePages = await fetchOwnedPagesFromFirestore(usr.uid, usr.email || undefined);
-            const byId = new Map<string, PageItem>();
-            remotePages.forEach((rp) => {
-              if (rp?.id) {
-                byId.set(rp.id, {
-                  ...rp,
-                  ownerUid: rp.ownerUid || usr.uid,
-                  ownerEmail: rp.ownerEmail || usr.email || undefined,
-                  ownerName: rp.ownerName || resolvedName,
-                });
-              }
-            });
-            ownedLocal.forEach((lp) => {
-              if (!lp?.id) return;
-              const rp = byId.get(lp.id);
-              if (!rp) {
-                const enriched: PageItem = {
-                  ...lp,
-                  ownerUid: usr.uid,
-                  ownerEmail: usr.email || lp.ownerEmail,
-                  ownerName: resolvedName || lp.ownerName,
-                };
-                byId.set(lp.id, enriched);
-                void syncPageToFirestore(enriched, usr.uid);
-              } else {
-                const merged: PageItem = {
-                  ...rp,
-                  ...lp,
-                  ownerUid: usr.uid,
-                  ownerEmail: usr.email || lp.ownerEmail || rp.ownerEmail,
-                  ownerName: resolvedName || lp.ownerName || rp.ownerName,
-                  avatar:
-                    (lp.avatar && !lp.avatar.startsWith('blob:') ? lp.avatar : '') ||
-                    rp.avatar ||
-                    '',
-                  cover:
-                    (lp.cover && !lp.cover.startsWith('blob:') ? lp.cover : '') ||
-                    rp.cover ||
-                    '',
-                  bio: lp.bio || rp.bio || '',
-                  description: lp.description || rp.description || '',
-                };
-                byId.set(lp.id, merged);
-                if (
-                  (!rp.avatar && merged.avatar) ||
-                  (!rp.cover && merged.cover) ||
-                  rp.ownerUid !== usr.uid ||
-                  (!rp.ownerEmail && merged.ownerEmail)
-                ) {
-                  void syncPageToFirestore(merged, usr.uid);
-                }
-              }
-            });
-            const mergedList = Array.from(byId.values());
-            if (mergedList.length > 0) {
-              localStorage.setItem('qalby_fb_pages', JSON.stringify(mergedList));
-              window.dispatchEvent(new Event('peaceverse:pages-hydrated'));
-              window.dispatchEvent(new Event('peaceverse:switched-page-updated'));
-              setActiveSwitchedPage((cur) => {
-                if (!cur) return cur;
-                const found = mergedList.find((p) => p.id === cur.id);
-                if (!found) return cur;
-                try {
-                  localStorage.setItem('qalby_switched_page', JSON.stringify(found));
-                } catch {}
-                return found;
-              });
-            }
-          } catch {}
-        })();
 
         fetchUserFriendsFromFirestore(usr.uid).then(({ count, friends }) => {
           syncLocalFriendsStore(friends);
@@ -1193,39 +987,6 @@ export default function App() {
     };
   }, []);
 
-  const [activeAds, setActiveAds] = useState<AdSlot[]>(() => loadAdminAds());
-  const [adPlacementConfig, setAdPlacementConfig] = useState<AdPlacementConfig>(() => loadAdPlacementConfig());
-
-  useEffect(() => {
-    const syncAdminSettings = () => {
-      setActiveAds(loadAdminAds());
-      setAdPlacementConfig(loadAdPlacementConfig());
-    };
-    window.addEventListener(ADMIN_SYNC_EVENT, syncAdminSettings);
-    window.addEventListener('storage', syncAdminSettings);
-    return () => {
-      window.removeEventListener(ADMIN_SYNC_EVENT, syncAdminSettings);
-      window.removeEventListener('storage', syncAdminSettings);
-    };
-  }, []);
-
-  const homeFeedAds = useMemo(
-    () => activeAds.filter((a) => a.isActive && a.placement === 'home_feed'),
-    [activeAds]
-  );
-  const reelsAds = useMemo(
-    () => activeAds.filter((a) => a.isActive && a.placement === 'reels_preroll'),
-    [activeAds]
-  );
-  const marketplaceAds = useMemo(
-    () => activeAds.filter((a) => a.isActive && a.placement === 'marketplace_top'),
-    [activeAds]
-  );
-  const storyAds = useMemo(
-    () => activeAds.filter((a) => a.isActive && a.placement === 'story_ad'),
-    [activeAds]
-  );
-
   // User Profile with localStorage persistence
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     try {
@@ -1259,17 +1020,15 @@ export default function App() {
     } catch {}
   }, [userProfile]);
 
-  // Effective profile when switched into a Page (Matching Screenshot 3)
+  // Pure YouTube-style profile: ONLY Email ID + Your Channel (never overridden by Facebook Pages)
   const effectiveProfile: UserProfile = useMemo(() => {
-    if (activeSwitchedPage) {
-      return {
-        ...userProfile,
-        name: activeSwitchedPage.name,
-        avatar: activeSwitchedPage.avatar,
-      };
-    }
-    return userProfile;
-  }, [userProfile, activeSwitchedPage]);
+    const email = firebaseUser?.email || userProfile.email || '';
+    return {
+      ...userProfile,
+      id: firebaseUser?.uid || userProfile.id,
+      email,
+    };
+  }, [userProfile, firebaseUser?.uid, firebaseUser?.email]);
 
   // Messenger State (real user threads & real friends)
   const [chatFriends, setChatFriends] = useState<ChatFriend[]>(() => {
@@ -2093,7 +1852,7 @@ export default function App() {
     const nowMillis = newPost.createdAtMillis || Date.now();
     const sanitizedPost: PostItem = {
       ...newPost,
-      authorId: activeSwitchedPage ? activeSwitchedPage.id : newPost.authorId,
+      authorId: firebaseUser?.uid || newPost.authorId || userProfile.id,
       createdAtMillis: nowMillis,
       isFreshUpload: true,
       contentBangla: sanitizeInput(newPost.contentBangla || '', POST_MAX_LENGTH),
@@ -2156,7 +1915,7 @@ export default function App() {
         newPost.mediaType === 'video' ? 'video' : newPost.mediaType === 'image' ? 'photo' : 'post';
       const creatorName = newPost.author?.name || 'প্রিয় দাদা';
       broadcastCreatorNotification({
-        creatorId: newPost.authorId || activeSwitchedPage?.id || effectiveProfile.id || creatorName,
+        creatorId: newPost.authorId || effectiveProfile.id || creatorName,
         creatorName,
         creatorAvatar: newPost.author?.avatar || effectiveProfile.avatar,
         contentType,
@@ -2190,9 +1949,7 @@ export default function App() {
     const resolvedOwnerUid = firebaseUser?.uid || userProfile.id;
     const taggedReel: PostItem = {
       ...newReel,
-      authorId: activeSwitchedPage
-        ? activeSwitchedPage.id
-        : resolvedOwnerUid || newReel.authorId,
+      authorId: resolvedOwnerUid || newReel.authorId,
       createdAtMillis: newReel.createdAtMillis || Date.now(),
     };
     setPosts((prev) => [taggedReel, ...prev.filter((p) => p.id !== taggedReel.id)]);
@@ -2213,7 +1970,7 @@ export default function App() {
     if (prefs.creatorNotifyFollowersOnPost) {
       const creatorName = taggedReel.author?.name || 'প্রিয় দাদা';
       broadcastCreatorNotification({
-        creatorId: taggedReel.authorId || activeSwitchedPage?.id || effectiveProfile.id || creatorName,
+        creatorId: taggedReel.authorId || effectiveProfile.id || creatorName,
         creatorName,
         creatorAvatar: taggedReel.author?.avatar || effectiveProfile.avatar,
         contentType: 'video',
@@ -2234,7 +1991,7 @@ export default function App() {
   const handleLiveCreated = (newLive: PostItem) => {
     const taggedLive: PostItem = {
       ...newLive,
-      authorId: activeSwitchedPage ? activeSwitchedPage.id : newLive.authorId,
+      authorId: firebaseUser?.uid || newLive.authorId || userProfile.id,
       createdAtMillis: newLive.createdAtMillis || Date.now(),
     };
     setPosts((prev) => [taggedLive, ...prev]);
@@ -2423,26 +2180,21 @@ export default function App() {
 
   const latestSearchSeqRef = React.useRef(0);
 
-  // Debounced Facebook-style Firestore user + page search
+  // Debounced YouTube channel / creator search
   const runUserSearch = React.useCallback(async (rawQuery: string, forceRefresh = false) => {
     const trimmed = rawQuery.trim();
     const seq = ++latestSearchSeqRef.current;
     if (!trimmed) {
       setUserSearchResults([]);
-      setPageSearchResults([]);
       setIsSearchingUsers(false);
       return;
     }
 
     setIsSearchingUsers(true);
     try {
-      const [matchedUsers, matchedPages] = await Promise.all([
-        searchUsersFromFirestore(trimmed, forceRefresh),
-        searchPagesFromFirestore(trimmed, forceRefresh),
-      ]);
+      const matchedUsers = await searchUsersFromFirestore(trimmed, forceRefresh);
       if (latestSearchSeqRef.current !== seq) return;
       setUserSearchResults(matchedUsers);
-      setPageSearchResults(matchedPages);
     } finally {
       if (latestSearchSeqRef.current === seq) {
         setIsSearchingUsers(false);
@@ -2455,7 +2207,6 @@ export default function App() {
     if (!trimmed) {
       latestSearchSeqRef.current += 1;
       setUserSearchResults([]);
-      setPageSearchResults([]);
       setIsSearchingUsers(false);
       return;
     }
@@ -2758,8 +2509,6 @@ export default function App() {
     }
     setPendingDeletionInfo(null);
     setFirebaseUser(null);
-    setActiveSwitchedPage(null);
-    setSelectedPageIdToOpen(null);
     setNotifications([]);
     setIncomingFriendRequests([]);
     setChatFriends([]);
@@ -3005,66 +2754,6 @@ export default function App() {
     );
   }
 
-  // 5. Internal Peaceverse Mini-Apps (stay inside Peaceverse, no external redirect)
-  if (currentPath === '/peace-threads') {
-    return (
-      <PeaceThreadsView
-        userProfile={effectiveProfile}
-        onBack={() => goAppBack(() => navigateToPath('/home'))}
-      />
-    );
-  }
-
-  if (currentPath === '/peace-insta') {
-    return (
-      <PeaceInstaView
-        userProfile={effectiveProfile}
-        posts={posts}
-        onBack={() => goAppBack(() => navigateToPath('/home'))}
-      />
-    );
-  }
-
-  if (currentPath === '/business-suite' || currentPath === '/peace-business') {
-    return (
-      <PeaceBusinessSuiteView
-        onBack={() => goAppBack(() => navigateToPath('/home'))}
-        userProfile={effectiveProfile}
-        onSwitchToPage={(page) => {
-          handleSwitchToPage(page);
-          navigateToPath('/home');
-        }}
-        feedPosts={posts}
-        onToggleFeedReaction={handleToggleReaction}
-        onToggleFeedSave={handleToggleSave}
-        onAddFeedComment={handleAddComment}
-        onEditFeedPost={handleEditPost}
-        onDeleteFeedPost={handleDeletePost}
-        onOpenFeedReel={(p) => setActiveReelPostId(p.id)}
-        onOpenFeedGiftModal={(p) => setSelectedGiftPost(p)}
-        onPublishFeedPost={(newFeedPost) => {
-          setPosts((prev) => [newFeedPost, ...prev.filter((p) => p.id !== newFeedPost.id)]);
-          insertSupabasePost(newFeedPost, firebaseUser?.uid || userProfile.id);
-          createRealtimePost(newFeedPost);
-        }}
-      />
-    );
-  }
-
-  if (currentPath === '/peace-edits-editor') {
-    return (
-      <PeaceEditsModal
-        isOpen={true}
-        onClose={() => goAppBack(() => navigateToPath('/home'))}
-        userProfile={userProfile}
-        onPublishReel={(newReel) => {
-          handleReelCreated(newReel);
-          navigateToPath('/home');
-        }}
-      />
-    );
-  }
-
   if (currentPath === '/qibla') {
     return <GlobalPrayerQiblaView onBack={() => goAppBack(() => navigateToPath('/home'))} />;
   }
@@ -3114,6 +2803,7 @@ export default function App() {
       {!isShortsTab && (
         <YtTopHeader
           userProfile={effectiveProfile}
+          isAuthenticated={Boolean(firebaseUser)}
           searchQuery={searchQuery}
           onSearchChange={(q) => {
             setSearchQuery(q);
@@ -3137,6 +2827,7 @@ export default function App() {
             setStudioTab('videos');
             navigateToTab('profile');
           }}
+          onOpenAuth={() => setShowAuthModal(true)}
         />
       )}
 
@@ -3200,6 +2891,7 @@ export default function App() {
           /* STUDIO PROFILE TAB: My Videos, Coins, Beans 60%, Withdraw, 18+ NID, Report/Block */
           <YtStudioProfileView
             userProfile={effectiveProfile}
+            isAuthenticated={Boolean(firebaseUser)}
             myPosts={userPosts}
             initialTab={studioTab}
             blockedCreatorIds={blockedCreatorIds}
@@ -3207,6 +2899,17 @@ export default function App() {
             onBack={() => navigateToTab('home')}
             onWatchVideo={(p) => setWatchingVideoPost(p)}
             onOpenWallet={() => setShowGoldenWallet(true)}
+            onOpenAuth={() => setShowAuthModal(true)}
+            onUpdateChannel={async (updated: UserProfile) => {
+              setUserProfile(updated);
+              if (firebaseUser) {
+                await updateProfile(firebaseUser, {
+                  displayName: updated.name,
+                  photoURL: updated.avatar,
+                }).catch(() => {});
+              }
+              await saveUserProfileToFirestore(updated);
+            }}
             onSaveNidVerification={async (nid: NidVerificationData) => {
               setUserProfile((prev) => ({ ...prev, nidVerification: nid }));
               await saveUserWalletAndNidToFirestore({ nidVerification: nid });

@@ -15,6 +15,10 @@ import {
   FileText,
   Sparkles,
   Play,
+  Mail,
+  Pencil,
+  Camera,
+  LogIn,
 } from 'lucide-react';
 import { PostItem, UserProfile, NidVerificationData } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
@@ -25,6 +29,7 @@ export type StudioTab = 'videos' | 'wallet' | 'nid' | 'safety' | 'settings';
 
 interface YtStudioProfileViewProps {
   userProfile: UserProfile;
+  isAuthenticated?: boolean;
   myPosts: PostItem[];
   initialTab?: StudioTab;
   blockedCreatorIds: string[];
@@ -32,6 +37,8 @@ interface YtStudioProfileViewProps {
   onBack: () => void;
   onWatchVideo: (post: PostItem) => void;
   onOpenWallet: () => void;
+  onOpenAuth?: () => void;
+  onUpdateChannel?: (updated: UserProfile) => Promise<void> | void;
   onSaveNidVerification: (nid: NidVerificationData) => Promise<void> | void;
   onUnblockCreator: (creatorId: string) => void;
   onOpenAdminPortal?: () => void;
@@ -41,6 +48,7 @@ interface YtStudioProfileViewProps {
 
 export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   userProfile,
+  isAuthenticated = false,
   myPosts,
   initialTab = 'videos',
   blockedCreatorIds,
@@ -48,6 +56,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   onBack,
   onWatchVideo,
   onOpenWallet,
+  onOpenAuth,
+  onUpdateChannel,
   onSaveNidVerification,
   onUnblockCreator,
   onOpenAdminPortal,
@@ -56,6 +66,25 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 }) => {
   const { currentLang, setLanguage } = useLanguage();
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
+
+  // Edit Channel state (YouTube-style: ONLY Email ID + Your Channel, NO Pages)
+  const buildSlugHandle = (raw?: string, fallbackName?: string) => {
+    const base = (raw || fallbackName || 'channel')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '')
+      .slice(0, 24);
+    return base || 'peacechannel';
+  };
+  const [isEditingChannel, setIsEditingChannel] = useState(false);
+  const [channelName, setChannelName] = useState(userProfile.name || '');
+  const [channelHandle, setChannelHandle] = useState(
+    buildSlugHandle(userProfile.username, userProfile.name)
+  );
+  const [channelBio, setChannelBio] = useState(userProfile.bio || '');
+  const [channelAvatar, setChannelAvatar] = useState(userProfile.avatar || '');
+  const [channelAvatarFile, setChannelAvatarFile] = useState<File | null>(null);
+  const [channelSaving, setChannelSaving] = useState(false);
+  const [channelMsg, setChannelMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // NID 18+ Verification State
   const [fullName, setFullName] = useState(
@@ -81,6 +110,57 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   React.useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  React.useEffect(() => {
+    setChannelName(userProfile.name || '');
+    setChannelHandle(buildSlugHandle(userProfile.username, userProfile.name));
+    setChannelBio(userProfile.bio || '');
+    setChannelAvatar(userProfile.avatar || '');
+  }, [userProfile.name, userProfile.username, userProfile.bio, userProfile.avatar]);
+
+  const handleSaveChannel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      onOpenAuth?.();
+      return;
+    }
+    const cleanName = channelName.trim();
+    if (cleanName.length < 2) {
+      setChannelMsg({ type: 'err', text: 'Channel name must be at least 2 characters.' });
+      return;
+    }
+    setChannelSaving(true);
+    setChannelMsg(null);
+    try {
+      let nextAvatar = channelAvatar || userProfile.avatar;
+      if (channelAvatarFile) {
+        nextAvatar = await uploadMediaFile(channelAvatarFile, {
+          mimeType: channelAvatarFile.type || 'image/jpeg',
+          fileName: `channel-avatar-${Date.now()}`,
+        });
+      }
+      const cleanHandle = buildSlugHandle(channelHandle, cleanName);
+      const updatedProfile: UserProfile = {
+        ...userProfile,
+        name: cleanName,
+        username: cleanHandle,
+        bio: channelBio.trim(),
+        avatar: nextAvatar,
+      };
+      await onUpdateChannel?.(updatedProfile);
+      setChannelAvatarFile(null);
+      setIsEditingChannel(false);
+      setChannelMsg({ type: 'ok', text: 'Your channel has been updated!' });
+      setTimeout(() => setChannelMsg(null), 3500);
+    } catch (err: any) {
+      setChannelMsg({
+        type: 'err',
+        text: err?.message || 'Could not update channel. Please try again.',
+      });
+    } finally {
+      setChannelSaving(false);
+    }
+  };
 
   const handleSubmitNid = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,8 +217,34 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     }
   };
 
+  const resolvedHandle = buildSlugHandle(userProfile.username, userProfile.name);
+
   return (
     <div className="max-w-4xl mx-auto pb-24 px-3 sm:px-5 pt-4 space-y-5">
+      {/* Guest Sign-in Banner */}
+      {!isAuthenticated && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-extrabold text-zinc-950">
+              Sign in with Email ID &amp; Your Channel
+            </p>
+            <p className="text-xs text-zinc-600 mt-0.5">
+              1-tap Google or Email login — no Facebook Pages, just your own Peaceverse24 Channel.
+            </p>
+          </div>
+          {onOpenAuth && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="h-10 px-4 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Sign in / Create Channel</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Studio Channel Header */}
       <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between">
@@ -151,20 +257,21 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             <span>Back to Feed</span>
           </button>
           <span className="text-xs font-extrabold text-[#16A34A] uppercase tracking-wider">
-            YouTube Studio
+            Your Channel
           </span>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+          <div className="flex items-center gap-3.5 min-w-0">
             <img
               src={userProfile.avatar}
               alt={userProfile.name}
-              className="w-16 h-16 rounded-full object-cover border-2 border-[#16A34A]"
+              className="w-16 h-16 rounded-full object-cover border-2 border-[#16A34A] shrink-0"
             />
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-extrabold text-zinc-950">{userProfile.name}</h1>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg font-extrabold text-zinc-950 truncate">{userProfile.name}</h1>
+                <span className="text-xs font-bold text-zinc-500">@{resolvedHandle}</span>
                 {isVerified && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16A34A]">
                     <ShieldCheck className="w-4 h-4" />
@@ -172,14 +279,40 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                   </span>
                 )}
               </div>
+
+              {/* Email ID Display */}
+              <div className="flex items-center gap-1.5 text-xs text-zinc-600 mt-0.5 truncate">
+                <Mail className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                <span className="truncate font-semibold">
+                  {userProfile.email || (isAuthenticated ? 'Email linked' : 'Guest mode (Not signed in)')}
+                </span>
+              </div>
+
               <p className="text-xs text-zinc-500 mt-0.5">
-                {myPosts.length} videos · {totalViews.toLocaleString()} views ·{' '}
-                {userProfile.location || 'Bangladesh & Global'}
+                {myPosts.length} videos · {totalViews.toLocaleString()} views
               </p>
+              {userProfile.bio && (
+                <p className="text-xs text-zinc-700 mt-1 line-clamp-2">{userProfile.bio}</p>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (!isAuthenticated) {
+                  onOpenAuth?.();
+                  return;
+                }
+                setIsEditingChannel((v) => !v);
+                setChannelMsg(null);
+              }}
+              className="h-10 px-4 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>{isEditingChannel ? 'Cancel' : 'Edit Channel'}</span>
+            </button>
             <button
               type="button"
               onClick={onOpenWallet}
@@ -189,6 +322,118 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             </button>
           </div>
         </div>
+
+        {channelMsg && (
+          <div
+            className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
+              channelMsg.type === 'ok'
+                ? 'bg-emerald-50 border border-emerald-200 text-[#16A34A]'
+                : 'bg-red-50 border border-red-200 text-[#DC2626]'
+            }`}
+          >
+            {channelMsg.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{channelMsg.text}</span>
+          </div>
+        )}
+
+        {/* Inline Edit Channel Form */}
+        {isEditingChannel && (
+          <form
+            onSubmit={handleSaveChannel}
+            className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3"
+          >
+            <div className="flex items-center gap-3">
+              <div className="relative w-14 h-14 rounded-full overflow-hidden border-2 border-[#16A34A] shrink-0">
+                <img
+                  src={
+                    channelAvatarFile
+                      ? URL.createObjectURL(channelAvatarFile)
+                      : channelAvatar || userProfile.avatar
+                  }
+                  alt="Channel photo"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <label className="h-9 px-3.5 rounded-full bg-white border border-zinc-300 hover:border-[#16A34A] text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5 cursor-pointer">
+                <Camera className="w-3.5 h-3.5 text-[#16A34A]" />
+                <span>{channelAvatarFile ? channelAvatarFile.name : 'Change Channel Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => setChannelAvatarFile(e.target.files?.[0] || null)}
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">Channel Name</label>
+                <input
+                  type="text"
+                  required
+                  value={channelName}
+                  onChange={(e) => setChannelName(e.target.value)}
+                  placeholder="Your channel name"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-zinc-200 text-sm focus:outline-none focus:border-[#16A34A]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">Channel @Handle</label>
+                <div className="flex items-center h-10 px-3 rounded-xl bg-white border border-zinc-200 focus-within:border-[#16A34A]">
+                  <span className="text-sm font-bold text-zinc-400 mr-1">@</span>
+                  <input
+                    type="text"
+                    value={channelHandle}
+                    onChange={(e) =>
+                      setChannelHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+                    }
+                    placeholder="channelhandle"
+                    className="w-full bg-transparent text-sm focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-700 mb-1">
+                Linked Email ID (Account Login)
+              </label>
+              <input
+                type="email"
+                readOnly
+                value={userProfile.email || ''}
+                className="w-full h-10 px-3 rounded-xl bg-zinc-100 border border-zinc-200 text-xs font-semibold text-zinc-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-700 mb-1">
+                Channel Description
+              </label>
+              <textarea
+                rows={2}
+                value={channelBio}
+                onChange={(e) => setChannelBio(e.target.value)}
+                placeholder="Tell viewers what peaceful & halal videos you share..."
+                className="w-full p-3 rounded-xl bg-white border border-zinc-200 text-sm focus:outline-none focus:border-[#16A34A]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={channelSaving}
+              className="h-10 px-5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              {channelSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Save Channel</span>
+            </button>
+          </form>
+        )}
 
         {/* Studio Quick Metrics */}
         <div className="grid grid-cols-3 gap-2.5 pt-1">
@@ -571,14 +816,27 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onLogout}
-            className="w-full h-10 rounded-xl bg-red-50 hover:bg-red-100 text-[#DC2626] text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Sign Out</span>
-          </button>
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-full h-10 rounded-xl bg-red-50 hover:bg-red-100 text-[#DC2626] text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
+          ) : (
+            onOpenAuth && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="w-full h-10 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Sign In / Create Channel</span>
+              </button>
+            )
+          )}
         </div>
       )}
     </div>
