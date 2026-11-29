@@ -33,15 +33,15 @@ interface YtStudioProfileViewProps {
   myPosts: PostItem[];
   initialTab?: StudioTab;
   blockedCreatorIds: string[];
-  isAdmin?: boolean;
   onBack: () => void;
   onWatchVideo: (post: PostItem) => void;
   onOpenWallet: () => void;
   onOpenAuth?: () => void;
+  onContinueWithGoogle?: () => void;
+  onOpenCreateChannel?: () => void;
   onUpdateChannel?: (updated: UserProfile) => Promise<void> | void;
   onSaveNidVerification: (nid: NidVerificationData) => Promise<void> | void;
   onUnblockCreator: (creatorId: string) => void;
-  onOpenAdminPortal?: () => void;
   onOpenLegalTab?: (tab: 'privacy' | 'terms' | 'guidelines') => void;
   onLogout: () => void;
 }
@@ -52,15 +52,15 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   myPosts,
   initialTab = 'videos',
   blockedCreatorIds,
-  isAdmin,
   onBack,
   onWatchVideo,
   onOpenWallet,
   onOpenAuth,
+  onContinueWithGoogle,
+  onOpenCreateChannel,
   onUpdateChannel,
   onSaveNidVerification,
   onUnblockCreator,
-  onOpenAdminPortal,
   onOpenLegalTab,
   onLogout,
 }) => {
@@ -226,22 +226,57 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-sm font-extrabold text-zinc-950">
-              Sign in with Email ID &amp; Your Channel
+              Continue with Google (Gmail) to Create Your Channel
             </p>
             <p className="text-xs text-zinc-600 mt-0.5">
-              1-tap Google or Email login — no Facebook Pages, just your own Peaceverse24 Channel.
+              1-tap Gmail account creation using the Gmail already in your phone — or sign in with Email below.
             </p>
           </div>
-          {onOpenAuth && (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="h-10 px-4 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Sign in / Create Channel</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {onContinueWithGoogle && (
+              <button
+                type="button"
+                onClick={onContinueWithGoogle}
+                className="h-10 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>Continue with Google (Gmail)</span>
+              </button>
+            )}
+            {onOpenAuth && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="h-10 px-4 rounded-full bg-white border border-zinc-300 hover:bg-zinc-50 text-zinc-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Optional Email</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Create Channel Callout for Newly Signed-in Google Users */}
+      {isAuthenticated && !userProfile.isCreator && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-extrabold text-zinc-950">
+              Your Google account is connected!
+            </p>
+            <p className="text-xs text-zinc-600 mt-0.5">
+              Create your Peaceverse24 Channel to start uploading Videos and Peace Shorts.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenCreateChannel) onOpenCreateChannel();
+              else setIsEditingChannel(true);
+            }}
+            className="h-10 px-5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <span>Create Channel</span>
+          </button>
         </div>
       )}
 
@@ -805,16 +840,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             </div>
           )}
 
-          {isAdmin && onOpenAdminPortal && (
-            <button
-              type="button"
-              onClick={onOpenAdminPortal}
-              className="w-full h-10 rounded-xl bg-zinc-900 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Shield className="w-4 h-4 text-emerald-400" />
-              <span>Open Admin Portal</span>
-            </button>
-          )}
+
 
           {isAuthenticated ? (
             <button

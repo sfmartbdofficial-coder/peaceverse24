@@ -34,11 +34,9 @@ import {
   TOTAL_ADMIN_OPTIONS_COUNT,
 } from '../../data/adminIntegrationsCatalog';
 import { PostItem, GoldenCashoutRequest, NotificationItem, UserProfile } from '../../types';
-import { auth, loginWithEmail } from '../../lib/firebase';
 
 interface AdminMasterHubProps {
   onBackToApp: () => void;
-  firebaseUser?: { uid?: string; email?: string | null; emailVerified?: boolean } | null;
   posts: PostItem[];
   goldenCashoutRequests?: GoldenCashoutRequest[];
   onApproveGoldenCashout?: (id: string) => void;
@@ -83,7 +81,6 @@ const MiniSparkBars: React.FC<{ values: number[]; color?: string; unitPrefix?: s
 
 export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
   onBackToApp,
-  firebaseUser,
   posts,
   goldenCashoutRequests = [],
   onApproveGoldenCashout,
@@ -128,7 +125,7 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
     window.setTimeout(() => setToast(null), 3400);
   };
 
-  // Load initial admin auth status
+  // Load initial admin auth status (strictly independent of regular user accounts)
   useEffect(() => {
     let active = true;
     fetch('/api/admin/auth/status')
@@ -145,37 +142,6 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
       active = false;
     };
   }, []);
-
-  // Auto-exchange ONLY when owner is already locked and Firebase User matches owner on server; show Access Denied for other users
-  useEffect(() => {
-    if (authStatusLoading || needsFirstRunSetup || sessionToken) return;
-    if (!firebaseUser?.email || !firebaseUser.emailVerified) return;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const cur = auth.currentUser;
-        if (!cur) return;
-        const idToken = await cur.getIdToken();
-        const resp = await fetch('/api/admin/auth/firebase-exchange', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken }),
-        });
-        const data = await resp.json();
-        if (!cancelled && resp.ok && data?.token) {
-          setSessionToken(data.token);
-          setSessionOwnerEmail(data.ownerEmail || firebaseUser.email || '');
-          setAccessDeniedScreen(false);
-        } else if (!cancelled && resp.status === 403) {
-          setAccessDeniedScreen(true);
-        }
-      } catch {}
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [authStatusLoading, needsFirstRunSetup, firebaseUser, sessionToken]);
 
   const fetchHubStatus = useCallback(
     async (token: string) => {
@@ -231,30 +197,6 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
     setAuthBusy(true);
     try {
       if (needsFirstRunSetup) {
-        // First try Firebase Email + Password if owner already has a Firebase account
-        try {
-          const fbUser = await loginWithEmail(cleanEmail, passwordInput);
-          if (fbUser) {
-            const idToken = await fbUser.getIdToken();
-            const exRes = await fetch('/api/admin/auth/firebase-exchange', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ idToken }),
-            });
-            const exData = await exRes.json();
-            if (exRes.ok && exData?.token) {
-              setSessionToken(exData.token);
-              setSessionOwnerEmail(exData.ownerEmail || cleanEmail);
-              setPasswordInput('');
-              setConfirmPasswordInput('');
-              showNotice('All 24 websites connected automatically.');
-              return;
-            }
-          }
-        } catch {
-          // Proceed with first-run owner claim below
-        }
-
         if (passwordInput.length < 8) {
           setAuthError('Create an owner password of at least 8 characters.');
           setAuthBusy(false);
@@ -272,7 +214,7 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
         });
         const setupData = await setupRes.json();
         if (!setupRes.ok || !setupData?.token) {
-          setAuthError(setupData?.error || 'Could not claim owner access.');
+          setAuthError(setupData?.error || 'Access Denied: Could not claim owner access.');
           return;
         }
         setNeedsFirstRunSetup(false);
@@ -284,7 +226,7 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
         return;
       }
 
-      // Standard Email + Password login
+      // Dedicated Owner Email + Password login (never mixed with user login)
       const loginRes = await fetch('/api/admin/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -295,31 +237,13 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
         setSessionToken(loginData.token);
         setSessionOwnerEmail(loginData.ownerEmail || cleanEmail);
         setPasswordInput('');
+        setAccessDeniedScreen(false);
         showNotice('Logged in & connected to all 24 websites.');
         return;
       }
 
-      // Fallback: Verify Firebase Email + Password and exchange token
-      if (loginRes.status !== 403) {
-        try {
-          const fbUser = await loginWithEmail(cleanEmail, passwordInput);
-          if (fbUser) {
-            const idToken = await fbUser.getIdToken();
-            const exRes = await fetch('/api/admin/auth/firebase-exchange', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ idToken }),
-            });
-            const exData = await exRes.json();
-            if (exRes.ok && exData?.token) {
-              setSessionToken(exData.token);
-              setSessionOwnerEmail(exData.ownerEmail || cleanEmail);
-              setPasswordInput('');
-              showNotice('Signed in & connected to all 24 websites.');
-              return;
-            }
-          }
-        } catch {}
+      if (loginRes.status === 403) {
+        setAccessDeniedScreen(true);
       }
 
       setAuthError(

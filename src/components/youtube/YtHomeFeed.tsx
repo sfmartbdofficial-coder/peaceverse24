@@ -7,6 +7,7 @@ import { useResolvedMediaUrl } from '../../lib/mediaStorage';
 
 interface YtHomeFeedProps {
   posts: PostItem[];
+  isAuthenticated?: boolean;
   searchQuery: string;
   blockedCreatorIds: string[];
   followsTick: number;
@@ -20,6 +21,7 @@ interface YtHomeFeedProps {
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
   onOpenUpload: () => void;
+  onOpenEmailAuth?: () => void;
 }
 
 const CATEGORIES = [
@@ -86,6 +88,7 @@ const ShortShelfCard: React.FC<{
 
 export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   posts,
+  isAuthenticated = false,
   searchQuery,
   blockedCreatorIds,
   followsTick,
@@ -99,6 +102,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onOpenGift,
   onOpenReportBlock,
   onOpenUpload,
+  onOpenEmailAuth,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
@@ -242,6 +246,22 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
               />
             );
           })}
+        </div>
+      )}
+
+      {/* Optional Email + Password Sign In below feed (for users without Gmail) */}
+      {!isAuthenticated && onOpenEmailAuth && (
+        <div className="px-4 pt-8 pb-4 text-center">
+          <div className="inline-flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-600">
+            <span>Don&apos;t have Gmail?</span>
+            <button
+              type="button"
+              onClick={onOpenEmailAuth}
+              className="font-extrabold text-[#16A34A] hover:underline cursor-pointer"
+            >
+              Optional Email + Password Sign In
+            </button>
+          </div>
         </div>
       )}
     </div>

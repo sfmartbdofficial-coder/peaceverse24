@@ -168,10 +168,7 @@ function writeVault(next: AdminVaultData): void {
 }
 
 function getConfiguredOwnerEmail(vault: AdminVaultData): string {
-  const envEmail =
-    process.env.ADMIN_EMAIL?.trim().toLowerCase() ||
-    process.env.VITE_ADMIN_EMAIL?.trim().toLowerCase() ||
-    '';
+  const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase() || '';
   if (
     envEmail &&
     !envEmail.includes('your-admin-email') &&
@@ -239,47 +236,7 @@ function verifyAdminSessionToken(authHeader?: string): { email: string; exp: num
   }
 }
 
-async function verifyFirebaseIdTokenForOwner(idToken: string): Promise<{ email: string } | null> {
-  if (!idToken || typeof idToken !== 'string') return null;
-  const parts = idToken.split('.');
-  if (parts.length !== 3) return null;
-  try {
-    const [headerB64, payloadB64, sigB64] = parts;
-    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
-    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    if (header?.alg !== 'RS256' || typeof header?.kid !== 'string') return null;
-    const nowSec = Math.floor(Date.now() / 1000);
-    const projectId =
-      process.env.FIREBASE_PROJECT_ID?.trim() ||
-      process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
-      'gen-lang-client-0936405543';
-    if (
-      !payload?.email ||
-      !payload?.email_verified ||
-      payload.aud !== projectId ||
-      payload.iss !== `https://securetoken.google.com/${projectId}` ||
-      typeof payload.exp !== 'number' ||
-      payload.exp <= nowSec
-    ) {
-      return null;
-    }
-    const resp = await fetch(
-      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
-    );
-    if (!resp.ok) return null;
-    const certs = (await resp.json()) as Record<string, string>;
-    const cert = certs[header.kid];
-    if (!cert) return null;
-    const verifier = crypto.createVerify('RSA-SHA256');
-    verifier.update(`${headerB64}.${payloadB64}`);
-    const sigBuf = Buffer.from(sigB64, 'base64url');
-    const valid = verifier.verify(cert, sigBuf);
-    if (!valid) return null;
-    return { email: String(payload.email).trim().toLowerCase() };
-  } catch {
-    return null;
-  }
-}
+
 
 function getEnvKeyForService(id: AdminServiceId): { primary: string; secondary?: string } {
   switch (id) {
@@ -771,29 +728,7 @@ export function registerAdminHubRoutes(app: Express): void {
     });
   });
 
-  // Exchange a verified Firebase Owner ID token for an Admin Bearer session (only when owner email is already locked)
-  app.post('/api/admin/auth/firebase-exchange', async (req: Request, res: Response) => {
-    const idToken = String(req.body?.idToken || '').trim();
-    const verified = await verifyFirebaseIdTokenForOwner(idToken);
-    if (!verified) {
-      return res.status(401).json({ ok: false, error: 'Access Denied: Invalid or expired session.' });
-    }
-    const vault = readVault();
-    const ownerEmail = getConfiguredOwnerEmail(vault);
-    if (!ownerEmail || verified.email !== ownerEmail) {
-      return res.status(403).json({
-        ok: false,
-        error: 'Access Denied: Only the authorized admin email can open /admin.',
-      });
-    }
-    const session = issueAdminSessionToken(verified.email);
-    return res.json({
-      ok: true,
-      token: session.token,
-      expiresAt: session.expiresAt,
-      ownerEmail: verified.email,
-    });
-  });
+
 
   // Protected: Fetch all 24 service statuses & 39 metrics
   app.get('/api/admin/integrations/status', (req: Request, res: Response) => {

@@ -364,7 +364,7 @@ export async function handleWorkerAdminRoutes(
   if (!url.pathname.startsWith('/api/admin/')) return null;
 
   const vault = await readWorkerVault(env);
-  const envOwner = String(env?.ADMIN_EMAIL || env?.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
+  const envOwner = String(env?.ADMIN_EMAIL || '').trim().toLowerCase();
   const ownerEmail = (
     envOwner &&
     !envOwner.includes('your-admin-email') &&
@@ -451,58 +451,7 @@ export async function handleWorkerAdminRoutes(
     return new Response(JSON.stringify({ ok: false, needsFirstRunSetup: true, error: 'Complete one-time owner setup.' }), { status: 409, headers: jsonHeaders });
   }
 
-  if (url.pathname === '/api/admin/auth/firebase-exchange' && request.method === 'POST') {
-    const body: any = await request.json().catch(() => ({}));
-    const idToken = String(body?.idToken || '').trim();
-    const parts = idToken.split('.');
-    if (parts.length !== 3) {
-      return new Response(JSON.stringify({ ok: false, error: 'Invalid Firebase token.' }), { status: 401, headers: jsonHeaders });
-    }
-    try {
-      const [headerB64, payloadB64, sigB64] = parts;
-      const decoder = new TextDecoder();
-      const header = JSON.parse(decoder.decode(fromB64Url(headerB64)));
-      const payload = JSON.parse(decoder.decode(fromB64Url(payloadB64)));
-      const projectId = String(env?.FIREBASE_PROJECT_ID || 'gen-lang-client-0936405543').trim();
-      const nowSec = Math.floor(Date.now() / 1000);
-      if (
-        header?.alg !== 'RS256' ||
-        typeof header?.kid !== 'string' ||
-        !payload?.email ||
-        !payload?.email_verified ||
-        payload.aud !== projectId ||
-        payload.iss !== `https://securetoken.google.com/${projectId}` ||
-        typeof payload.exp !== 'number' ||
-        payload.exp <= nowSec
-      ) {
-        return new Response(JSON.stringify({ ok: false, error: 'Invalid or expired Firebase session.' }), { status: 401, headers: jsonHeaders });
-      }
-      const jwkRes = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
-      const jwkPayload: any = jwkRes.ok ? await jwkRes.json() : null;
-      const jwk = Array.isArray(jwkPayload?.keys) ? jwkPayload.keys.find((k: any) => k?.kid === header.kid) : null;
-      if (!jwk) {
-        return new Response(JSON.stringify({ ok: false, error: 'Unable to verify Firebase key.' }), { status: 401, headers: jsonHeaders });
-      }
-      const cryptoKey = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-      const sigBytes = fromB64Url(sigB64);
-      const dataBytes = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
-      const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', cryptoKey, sigBytes as unknown as BufferSource, dataBytes as unknown as BufferSource);
-      if (!ok) {
-        return new Response(JSON.stringify({ ok: false, error: 'Invalid Firebase signature.' }), { status: 401, headers: jsonHeaders });
-      }
-      const fbEmail = String(payload.email).trim().toLowerCase();
-      if (!ownerEmail || fbEmail !== ownerEmail) {
-        return new Response(
-          JSON.stringify({ ok: false, error: 'Access Denied: Only the authorized admin email can open /admin.' }),
-          { status: 403, headers: jsonHeaders }
-        );
-      }
-      const sessionOut = await issueToken(fbEmail, env);
-      return new Response(JSON.stringify({ ok: true, ...sessionOut, ownerEmail: fbEmail }), { status: 200, headers: jsonHeaders });
-    } catch {
-      return new Response(JSON.stringify({ ok: false, error: 'Firebase verification failed.' }), { status: 401, headers: jsonHeaders });
-    }
-  }
+
 
   const session = await verifyToken(request.headers.get('authorization'), env);
   if (!session) {

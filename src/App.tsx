@@ -29,6 +29,7 @@ import { YtShortsView } from './components/youtube/YtShortsView';
 import { YtPeaceLiveView } from './components/youtube/YtPeaceLiveView';
 import { YtStudioProfileView, StudioTab } from './components/youtube/YtStudioProfileView';
 import { YtUploadModal } from './components/youtube/YtUploadModal';
+import { YtCreateChannelModal } from './components/youtube/YtCreateChannelModal';
 import { YtVideoWatchModal } from './components/youtube/YtVideoWatchModal';
 import { YtGiftModal } from './components/youtube/YtGiftModal';
 import { YtWalletModal } from './components/youtube/YtWalletModal';
@@ -44,9 +45,7 @@ import { FirebaseAuthModal } from './components/auth/FirebaseAuthModal';
 import { useLanguage } from './context/LanguageContext';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { onAuthStateChanged, updateProfile, User as FirebaseUser } from 'firebase/auth';
-import { PeaceVerseLanding } from './components/landing/PeaceVerseLanding';
 import { PeaceVerseAuthPage } from './components/landing/PeaceVerseAuthPage';
-import { PeaceDoveEmblem } from './components/landing/PeaceDoveEmblem';
 import { GlobalPrayerQiblaView } from './components/global/GlobalPrayerQiblaView';
 import { FbBlogView } from './components/facebook/FbBlogView';
 import {
@@ -61,6 +60,7 @@ import {
 import { fetchSupabasePosts, fetchSupabaseStories, insertSupabasePost } from './lib/supabase';
 import {
   auth,
+  loginWithGoogle,
   logoutUser,
   testFirebaseConnection,
   seedInitialPostsIfEmpty,
@@ -134,8 +134,6 @@ import {
   sanitizeInput,
   encryptMessageBase64,
   checkDailyFriendRequestLimit,
-  isAuthorizedAdminUser,
-  getAuthorizedAdminEmail,
   POST_MAX_LENGTH,
 } from './utils/security';
 import {
@@ -200,14 +198,11 @@ export default function App() {
   const [showHalalPolicy, setShowHalalPolicy] = useState(false);
   const [activeReelPostId, setActiveReelPostId] = useState<string | null>(null);
 
-  // Peaceverse24 YouTube UI state
-  const [guestBrowseMode, setGuestBrowseMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('peaceverse24_guest_mode_v1') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  // Peaceverse24 YouTube UI state (public by default like YouTube — no login wall)
+  const [guestBrowseMode] = useState<boolean>(true);
+  const [googleLoginBusy, setGoogleLoginBusy] = useState<boolean>(false);
+  const [showCreateChannelModal, setShowCreateChannelModal] = useState<boolean>(false);
+  const [authModalInitialShowEmail, setAuthModalInitialShowEmail] = useState<boolean>(false);
   const [watchingVideoPost, setWatchingVideoPost] = useState<PostItem | null>(null);
   const [showYtUpload, setShowYtUpload] = useState(false);
   const [ytUploadMode, setYtUploadMode] = useState<'choose' | 'video' | 'short'>('choose');
@@ -641,6 +636,7 @@ export default function App() {
   useHistoryBack(showInstallModal, () => setShowInstallModal(false), 'install-modal');
   useHistoryBack(showMonetizationModal, () => setShowMonetizationModal(false), 'monetization-modal');
   useHistoryBack(showAuthModal, () => setShowAuthModal(false), 'auth-modal');
+  useHistoryBack(showCreateChannelModal, () => setShowCreateChannelModal(false), 'create-channel');
   useHistoryBack(Boolean(activeReelPostId), () => setActiveReelPostId(null), 'reels-player');
   useHistoryBack(Boolean(selectedGiftPost), () => setSelectedGiftPost(null), 'golden-gift');
   useHistoryBack(showGoldenWallet, () => setShowGoldenWallet(false), 'golden-wallet');
@@ -682,12 +678,6 @@ export default function App() {
           setFirebaseUser(auth.currentUser);
         }
         setIsAuthChecking(false);
-        if (!auth.currentUser && !latestObservedUser && !guestBrowseMode) {
-          const path = window.location.pathname;
-          if (path === '/home') {
-            navigateToPath('/' + window.location.search + window.location.hash);
-          }
-        }
       });
 
     const unsub = onAuthStateChanged(auth, (usr) => {
@@ -720,6 +710,10 @@ export default function App() {
           `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(resolvedName)}&backgroundColor=1877f2,0ea5e9,3b82f6`;
 
         let initialPreservedAvatar = '';
+        let localChannelCreated = false;
+        try {
+          localChannelCreated = localStorage.getItem(`peaceverse_channel_created_${usr.uid}`) === 'true';
+        } catch {}
         setUserProfile((prev) => {
           const sameAccount = prev.id === usr.uid;
           const nextAvatar =
@@ -731,6 +725,7 @@ export default function App() {
             name: resolvedName,
             email: usr.email || prev.email,
             avatar: nextAvatar,
+            isCreator: Boolean((sameAccount && prev.isCreator) || localChannelCreated),
             coverPhoto:
               sameAccount && !isDefaultCover(prev.coverPhoto)
                 ? prev.coverPhoto
@@ -862,6 +857,12 @@ export default function App() {
             const nextLocation = prev.location || remote.location || '';
             const nextUsername = prev.username || remote.username || '';
 
+            let localChannelFlag = false;
+            try {
+              localChannelFlag = localStorage.getItem(`peaceverse_channel_created_${usr.uid}`) === 'true';
+            } catch {}
+            const resolvedIsCreator = Boolean(prev.isCreator || remote.isCreator || localChannelFlag);
+
             const mergedProfile: UserProfile = {
               ...prev,
               id: usr.uid,
@@ -869,6 +870,7 @@ export default function App() {
               username: nextUsername,
               avatar: nextAvatar,
               coverPhoto: nextCoverPhoto,
+              isCreator: resolvedIsCreator,
               profileCategory: prev.profileCategory || remote.profileCategory || '',
               whatsapp: prev.whatsapp || remote.whatsapp || '',
               imo: prev.imo || remote.imo || '',
@@ -908,7 +910,7 @@ export default function App() {
                   bio: nextBio,
                   location: nextLocation,
                   username: nextUsername,
-                  allowFriendRequests: remote.isCreator !== true,
+                  allowFriendRequests: !resolvedIsCreator,
                 }
               );
             }
@@ -916,18 +918,8 @@ export default function App() {
             return mergedProfile;
           });
         });
-        // Rule: If user IS logged in (Firebase Auth), auto redirect to "/home" when visiting root "/" (unless opening Admin Panel)
-        const path = window.location.pathname;
-        if (!checkIsAdmin() && (path === '/' || path === '')) {
-          navigateToPath('/home' + window.location.search + window.location.hash);
-        }
       } else if (authReady) {
         clearSessionStart();
-        // Rule: If user is NOT logged in and not in Guest Browse mode, redirect /home back to "/"
-        const path = window.location.pathname;
-        if (path === '/home' && !guestBrowseMode) {
-          navigateToPath('/' + window.location.search + window.location.hash);
-        }
       }
     });
 
@@ -2531,12 +2523,73 @@ export default function App() {
   const requireAuthOrRun = React.useCallback(
     (fn: () => void) => {
       if (!firebaseUser) {
+        setAuthModalInitialShowEmail(false);
         setShowAuthModal(true);
         return;
       }
       fn();
     },
     [firebaseUser]
+  );
+
+  const handleContinueWithGoogle = React.useCallback(async () => {
+    if (googleLoginBusy) return;
+    setGoogleLoginBusy(true);
+    try {
+      const usr = await loginWithGoogle();
+      if (usr) {
+        let localHasChannel = false;
+        try {
+          localHasChannel = localStorage.getItem(`peaceverse_channel_created_${usr.uid}`) === 'true';
+        } catch {}
+        setAccountReactivatedToast(
+          localHasChannel
+            ? `Welcome back, ${usr.displayName || 'Creator'}!`
+            : `Signed in with Gmail! Tap Create Channel to upload videos.`
+        );
+        setTimeout(() => setAccountReactivatedToast(null), 4500);
+      }
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setAuthModalInitialShowEmail(false);
+        setShowAuthModal(true);
+      }
+    } finally {
+      setGoogleLoginBusy(false);
+    }
+  }, [googleLoginBusy]);
+
+  const handleSaveChannelProfile = React.useCallback(
+    async (updated: UserProfile) => {
+      const next: UserProfile = { ...updated, isCreator: true };
+      setUserProfile(next);
+      if (firebaseUser?.uid) {
+        try {
+          localStorage.setItem(`peaceverse_channel_created_${firebaseUser.uid}`, 'true');
+        } catch {}
+        await updateProfile(firebaseUser, {
+          displayName: next.name,
+          photoURL: next.avatar,
+        }).catch(() => {});
+      }
+      await saveUserProfileToFirestore(next);
+    },
+    [firebaseUser]
+  );
+
+  const openCreateOrUpload = React.useCallback(
+    (mode: 'choose' | 'video' | 'short' = 'choose') => {
+      requireAuthOrRun(() => {
+        if (!userProfile.isCreator) {
+          setShowCreateChannelModal(true);
+          return;
+        }
+        setYtUploadMode(mode);
+        setShowYtUpload(true);
+      });
+    },
+    [requireAuthOrRun, userProfile.isCreator]
   );
 
   useHistoryBack(Boolean(watchingVideoPost), () => setWatchingVideoPost(null), 'yt-watch');
@@ -2591,20 +2644,16 @@ export default function App() {
     setBackupReminderDismissed(true);
   };
 
-  // Only explicit authorized owner email shows any Admin link inside Profile Studio
-  const isAdmin = isAuthorizedAdminUser(firebaseUser);
-
-  // 1. Secret /admin Page (Shows strict Email + Password Login Gate until Owner authenticates)
+  // 1. Secret /admin Page (100% separate owner login — never mixed with regular user login)
   if (showAdminPortal) {
     return (
       <AdminMasterHub
         onBackToApp={() => {
           goAppBack(() => {
             setShowAdminPortal(false);
-            navigateToPath(firebaseUser ? '/home' : '/');
+            navigateToPath('/');
           });
         }}
-        firebaseUser={firebaseUser}
         posts={posts}
         goldenCashoutRequests={cashoutRequests}
         onApproveGoldenCashout={handleApproveGoldenCashout}
@@ -2616,26 +2665,13 @@ export default function App() {
     );
   }
 
-  // 2. Loading screen during initial Firebase auth handshake
-  if (isAuthChecking) {
-    return (
-      <div className="min-h-screen bg-white flex flex-col items-center justify-center p-4 text-black">
-        <PeaceDoveEmblem size={130} className="mb-4" />
-        <div className="flex items-center gap-2.5 text-[#0866FF] font-bold text-sm tracking-wide">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Connecting to Peaceverse24.com...</span>
-        </div>
-      </div>
-    );
-  }
-
-  // 3. Dedicated Auth Pages: /login and /signup
+  // 2. Optional Dedicated Auth Pages: /login and /signup
   if (currentPath === '/login') {
     return (
       <PeaceVerseAuthPage
         initialMode="login"
         currentUser={firebaseUser}
-        onNavigateHome={() => navigateToPath('/home')}
+        onNavigateHome={() => navigateToPath('/')}
         onNavigateTo={navigateToPath}
         onLogout={handleLogout}
       />
@@ -2647,7 +2683,7 @@ export default function App() {
       <PeaceVerseAuthPage
         initialMode="signup"
         currentUser={firebaseUser}
-        onNavigateHome={() => navigateToPath('/home')}
+        onNavigateHome={() => navigateToPath('/')}
         onNavigateTo={navigateToPath}
         onLogout={handleLogout}
       />
@@ -2658,55 +2694,14 @@ export default function App() {
     return (
       <FbBlogView
         authorName={userProfile.name}
-        onBack={() =>
-          goAppBack(() => navigateToPath(firebaseUser ? '/home' : '/'))
-        }
+        onBack={() => goAppBack(() => navigateToPath('/'))}
       />
     );
   }
 
-  // 4. Protected Route Gate: If visitor is NOT logged in with Firebase and not browsing as Guest, show Landing Page
-  if (!firebaseUser && !guestBrowseMode) {
-    return (
-      <>
-        <PeaceVerseLanding
-          onNavigateTo={navigateToPath}
-          onEnterGuestMode={() => {
-            try {
-              localStorage.setItem('peaceverse24_guest_mode_v1', 'true');
-            } catch {}
-            setGuestBrowseMode(true);
-            navigateToPath('/home');
-          }}
-          onOpenDownloadModal={() => {
-            void installApp(() => setShowInstallModal(true));
-          }}
-          onOpenLegalTab={(tab) => {
-            setLegalModalTab(tab as LegalTabType);
-          }}
-        />
-
-        {/* PWA In-App Install Guide Modal */}
-        {showInstallModal && (
-          <PWAInstallModal
-            onClose={() => {
-              setShowInstallModal(false);
-            }}
-          />
-        )}
-
-        {/* Legal Policies Modal */}
-        {legalModalTab && (
-          <LegalModal
-            initialTab={legalModalTab}
-            onClose={() => {
-              setLegalModalTab(null);
-            }}
-          />
-        )}
-      </>
-    );
-  }
+  // Note: Home, Shorts, and Live are 100% public on open (like YouTube) — no login wall.
+  void guestBrowseMode;
+  void isAuthChecking;
 
   // 4.5 Facebook-style 30-day Account Deletion Recovery Screen
   if (pendingDeletionInfo) {
@@ -2828,6 +2823,8 @@ export default function App() {
         <YtTopHeader
           userProfile={effectiveProfile}
           isAuthenticated={Boolean(firebaseUser)}
+          hasChannel={Boolean(effectiveProfile.isCreator)}
+          googleLoginBusy={googleLoginBusy}
           searchQuery={searchQuery}
           onSearchChange={(q) => {
             setSearchQuery(q);
@@ -2854,7 +2851,15 @@ export default function App() {
             setStudioTab('videos');
             navigateToTab('profile');
           }}
-          onOpenAuth={() => setShowAuthModal(true)}
+          onOpenAuth={() => {
+            setAuthModalInitialShowEmail(false);
+            setShowAuthModal(true);
+          }}
+          onContinueWithGoogle={() => {
+            void handleContinueWithGoogle();
+          }}
+          onOpenCreateChannel={() => setShowCreateChannelModal(true)}
+          onOpenUpload={() => openCreateOrUpload('choose')}
         />
       )}
 
@@ -2869,12 +2874,7 @@ export default function App() {
             blockedCreatorIds={blockedCreatorIds}
             followsTick={followsTick}
             onBack={() => navigateToTab('home')}
-            onOpenUploadShort={() =>
-              requireAuthOrRun(() => {
-                setYtUploadMode('short');
-                setShowYtUpload(true);
-              })
-            }
+            onOpenUploadShort={() => openCreateOrUpload('short')}
             onToggleSubscribe={handleToggleSubscribeCreator}
             onToggleLike={(postId) => handleToggleReaction(postId, 'like')}
             onToggleSave={handleToggleSave}
@@ -2944,40 +2944,34 @@ export default function App() {
             myPosts={userPosts}
             initialTab={studioTab}
             blockedCreatorIds={blockedCreatorIds}
-            isAdmin={isAdmin}
             onBack={() => navigateToTab('home')}
             onWatchVideo={(p) => setWatchingVideoPost(p)}
             onOpenWallet={() => {
               setWalletInitialTab('withdraw');
               setShowGoldenWallet(true);
             }}
-            onOpenAuth={() => setShowAuthModal(true)}
-            onUpdateChannel={async (updated: UserProfile) => {
-              setUserProfile(updated);
-              if (firebaseUser) {
-                await updateProfile(firebaseUser, {
-                  displayName: updated.name,
-                  photoURL: updated.avatar,
-                }).catch(() => {});
-              }
-              await saveUserProfileToFirestore(updated);
+            onOpenAuth={() => {
+              setAuthModalInitialShowEmail(true);
+              setShowAuthModal(true);
             }}
+            onContinueWithGoogle={() => {
+              void handleContinueWithGoogle();
+            }}
+            onOpenCreateChannel={() => setShowCreateChannelModal(true)}
+            onUpdateChannel={handleSaveChannelProfile}
             onSaveNidVerification={async (nid: NidVerificationData) => {
               setUserProfile((prev) => ({ ...prev, nidVerification: nid }));
               await saveUserWalletAndNidToFirestore({ nidVerification: nid });
             }}
             onUnblockCreator={handleToggleBlockCreator}
-            onOpenAdminPortal={() => {
-              navigateToPath('/admin');
-              setShowAdminPortal(true);
-            }}
             onOpenLegalTab={(tab) => setLegalModalTab(tab)}
             onLogout={handleLogout}
           />
         ) : (
-          /* HOME TAB: YouTube-Style Video Feed + Peace Shorts Shelf */
+          /* HOME TAB: Public YouTube-Style Video Feed + Peace Shorts Shelf */
           <YtHomeFeed
             posts={youtubeFeedPosts}
+            isAuthenticated={Boolean(firebaseUser)}
             searchQuery={searchQuery}
             blockedCreatorIds={blockedCreatorIds}
             followsTick={followsTick}
@@ -3001,12 +2995,11 @@ export default function App() {
                 creatorName: p.author.name,
               })
             }
-            onOpenUpload={() =>
-              requireAuthOrRun(() => {
-                setYtUploadMode('choose');
-                setShowYtUpload(true);
-              })
-            }
+            onOpenUpload={() => openCreateOrUpload('choose')}
+            onOpenEmailAuth={() => {
+              setAuthModalInitialShowEmail(true);
+              setShowAuthModal(true);
+            }}
           />
         )}
       </main>
@@ -3016,17 +3009,12 @@ export default function App() {
         <YtBottomNav
           activeTab={navActiveTab}
           onSelectHome={() => navigateToTab('home')}
-          onOpenCreate={() =>
-            requireAuthOrRun(() => {
-              setYtUploadMode('choose');
-              setShowYtUpload(true);
-            })
-          }
+          onOpenCreate={() => openCreateOrUpload('choose')}
           onSelectLive={() => navigateToTab('live')}
         />
       )}
 
-      {/* 4. Easy Upload Modal (Video / Peace Short 15s-1m / Go Live) */}
+      {/* 4. Easy Upload Modal (Video / Peace Short 15s-3m / Go Live) */}
       <YtUploadModal
         isOpen={showYtUpload}
         initialMode={ytUploadMode}
@@ -3045,6 +3033,23 @@ export default function App() {
         onSelectGoLive={() => {
           setShowYtUpload(false);
           navigateToTab('live');
+        }}
+      />
+
+      {/* 4.5 Create Channel Modal (Shown after Google login when user taps Create Channel) */}
+      <YtCreateChannelModal
+        isOpen={showCreateChannelModal}
+        userProfile={effectiveProfile}
+        onClose={() => setShowCreateChannelModal(false)}
+        onSaveChannel={async (updated) => {
+          await handleSaveChannelProfile(updated);
+          setAccountReactivatedToast(`Channel "${updated.name}" created! You can now upload videos.`);
+          setTimeout(() => setAccountReactivatedToast(null), 4000);
+        }}
+        onSaveAndUpload={async (updated) => {
+          await handleSaveChannelProfile(updated);
+          setYtUploadMode('choose');
+          setShowYtUpload(true);
         }}
       />
 
@@ -3139,7 +3144,11 @@ export default function App() {
       {/* 9. Firebase Auth, Legal Policies, PWA Install & Offline Status */}
       <FirebaseAuthModal
         isOpen={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
+        initialShowEmail={authModalInitialShowEmail}
+        onClose={() => {
+          setShowAuthModal(false);
+          setAuthModalInitialShowEmail(false);
+        }}
         onSuccess={(usr) => {
           setUserProfile((prev) => ({
             ...prev,
