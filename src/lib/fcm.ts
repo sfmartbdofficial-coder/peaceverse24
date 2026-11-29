@@ -54,7 +54,7 @@ export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistra
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
   if (!swRegistrationPromise) {
     swRegistrationPromise = navigator.serviceWorker
-      .register('/service-worker.js', { scope: '/' })
+      .register('/service-worker.js?v=16', { scope: '/' })
       .then((reg) => reg)
       .catch((err) => {
         console.warn('Service worker registration notice:', err);

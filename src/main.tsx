@@ -5,6 +5,19 @@ import { LanguageProvider } from './context/LanguageContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { registerPushServiceWorker } from './lib/fcm';
 
+if ('caches' in window) {
+  caches
+    .keys()
+    .then((keys) =>
+      Promise.all(
+        keys
+          .filter((k) => k.startsWith('peaceverse24-') && k !== 'peaceverse24-shell-v16')
+          .map((k) => caches.delete(k))
+      )
+    )
+    .catch(() => {});
+}
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     const hadController = Boolean(navigator.serviceWorker.controller);

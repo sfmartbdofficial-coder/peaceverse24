@@ -1,8 +1,8 @@
 /* Peaceverse24 Offline Caching + Firebase Cloud Messaging & Instant Push Service Worker */
 
-const STATIC_CACHE = 'peaceverse24-shell-v15';
-const RUNTIME_CACHE = 'peaceverse24-runtime-v15';
-const ACTIVE_CACHES = [STATIC_CACHE, RUNTIME_CACHE];
+const STATIC_CACHE = 'peaceverse24-shell-v16';
+const RUNTIME_CACHE = 'peaceverse24-runtime-v16';
+const ACTIVE_CACHES = [STATIC_CACHE];
 
 const SHELL_ASSETS = [
   '/manifest.json',
@@ -68,7 +68,7 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// Activate: remove outdated caches and claim all open clients immediately
+// Activate: remove ALL outdated caches (including old cached HTML/JS) and claim open clients
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
@@ -87,90 +87,44 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Fetch: always fetch fresh HTML (no-store) for navigations, bypass SW cache for /admin
+// Fetch: pass navigations, HTML, JS, CSS, and API calls straight to the network (never serve stale HTML/JS shells)
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-
-  // Skip browser-extension, Vite internal dev HMR sockets, source files, and API calls
   if (!url.protocol.startsWith('http')) return;
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
+  if (request.mode === 'navigate') return;
   if (
+    url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/src/') ||
     url.pathname.startsWith('/node_modules/') ||
-    url.pathname.includes('/@vite/') ||
-    url.pathname.includes('/@react-refresh') ||
-    url.pathname.includes('__vite')
-  ) {
-    return;
-  }
-
-  // Navigation requests (SPA pages): Always bypass HTTP cache to pick up new deployments immediately
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(new Request(request.url, { cache: 'no-store' }))
-        .then((response) => {
-          if (response && response.ok && !url.pathname.startsWith('/admin')) {
-            const copy = response.clone();
-            caches.open(STATIC_CACHE).then((cache) => cache.put('/index.html', copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cachedIndex = await caches.match('/index.html');
-          if (cachedIndex) return cachedIndex;
-          const cachedRoot = await caches.match('/');
-          if (cachedRoot) return cachedRoot;
-          return new Response(
-            '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Peaceverse24 Offline</title></head><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#fff;color:#000;text-align:center;padding:24px"><div><h2 style="color:#0a8a4b;margin-bottom:8px">Peaceverse24.com</h2><p>ইন্টারনেট সংযোগ নেই। অনুগ্রহ করে সংযোগ চালু করে পুনরায় চেষ্টা করুন।</p></div></body></html>',
-            { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-          );
-        })
-    );
-    return;
-  }
-
-  // Same-origin JS/CSS/manifest: Network-First so new deployments load immediately
-  if (
-    ['script', 'style', 'manifest'].includes(request.destination) ||
+    url.pathname.endsWith('.html') ||
     url.pathname.endsWith('.js') ||
-    url.pathname.endsWith('.css')
+    url.pathname.endsWith('.css') ||
+    ['document', 'script', 'style'].includes(request.destination)
   ) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          return cached || Response.error();
-        })
-    );
     return;
   }
 
-  // Same-origin icons & images: Stale-While-Revalidate
-  const isMediaDestination =
-    ['image', 'font'].includes(request.destination) ||
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.svg');
+  // Only cache static icons/manifest assets
+  const isStaticIcon =
+    url.pathname === '/manifest.json' ||
+    url.pathname === '/icon-192.png' ||
+    url.pathname === '/icon-512.png' ||
+    url.pathname === '/icon-512-maskable.png' ||
+    url.pathname === '/apple-touch-icon.png' ||
+    url.pathname === '/icon.svg';
 
-  if (isMediaDestination) {
+  if (isStaticIcon) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
             if (response && response.ok && response.type === 'basic') {
               const copy = response.clone();
-              caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+              caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
             }
             return response;
           })
