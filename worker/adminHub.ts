@@ -361,6 +361,12 @@ export async function handleWorkerAdminRoutes(
     return new Response(JSON.stringify({ ok: true, ...vault.controls }), { status: 200, headers: jsonHeaders });
   }
 
+  if (url.pathname === '/api/public/auth-config' && request.method === 'GET') {
+    const raw = String(env?.GOOGLE_OAUTH_CLIENT_ID || env?.VITE_GOOGLE_CLIENT_ID || '').trim();
+    const googleClientId = raw.endsWith('.apps.googleusercontent.com') ? raw : '';
+    return new Response(JSON.stringify({ ok: true, googleClientId }), { status: 200, headers: jsonHeaders });
+  }
+
   if (!url.pathname.startsWith('/api/admin/')) return null;
 
   const vault = await readWorkerVault(env);

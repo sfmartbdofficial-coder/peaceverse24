@@ -11,6 +11,7 @@ import {
   UserPlus,
   Flag,
   Ban,
+  Trash2,
 } from 'lucide-react';
 import { PostItem } from '../../types';
 import { useResolvedMediaUrl, isBunnyEmbedUrl } from '../../lib/mediaStorage';
@@ -18,6 +19,7 @@ import { useResolvedMediaUrl, isBunnyEmbedUrl } from '../../lib/mediaStorage';
 interface YtVideoCardProps {
   post: PostItem;
   isSubscribed: boolean;
+  isOwnVideo?: boolean;
   onToggleSubscribe: (post: PostItem) => void;
   onWatchVideo: (post: PostItem) => void;
   onToggleLike: (postId: string) => void;
@@ -26,6 +28,7 @@ interface YtVideoCardProps {
   onToggleSave: (postId: string) => void;
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
+  onDeleteVideo?: (post: PostItem) => void;
 }
 
 function formatCompactViews(views?: number): string {
@@ -38,6 +41,7 @@ function formatCompactViews(views?: number): string {
 export const YtVideoCard: React.FC<YtVideoCardProps> = ({
   post,
   isSubscribed,
+  isOwnVideo = false,
   onToggleSubscribe,
   onWatchVideo,
   onToggleLike,
@@ -46,6 +50,7 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
   onToggleSave,
   onOpenGift,
   onOpenReportBlock,
+  onDeleteVideo,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const rawThumb =
@@ -192,6 +197,19 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
             <>
               <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
               <div className="absolute right-0 top-9 z-30 w-44 bg-white rounded-xl shadow-xl border border-zinc-200 py-1 text-xs">
+                {isOwnVideo && onDeleteVideo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDeleteVideo(post);
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left text-[#DC2626] hover:bg-red-50 flex items-center gap-2 font-bold cursor-pointer border-b border-zinc-100"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
+                    <span>Delete Video</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

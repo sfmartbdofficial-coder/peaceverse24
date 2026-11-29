@@ -602,6 +602,16 @@ export function registerAdminHubRoutes(app: Express): void {
     });
   });
 
+  // Public non-secret OAuth Client ID for Google One Tap / Chrome Gmail auto-detect
+  app.get('/api/public/auth-config', (_req: Request, res: Response) => {
+    const raw =
+      process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ||
+      process.env.VITE_GOOGLE_CLIENT_ID?.trim() ||
+      '';
+    const googleClientId = raw.endsWith('.apps.googleusercontent.com') ? raw : '';
+    res.json({ ok: true, googleClientId });
+  });
+
   // Check whether /admin has been configured or claimed (never expose owner email unauthenticated)
   app.get('/api/admin/auth/status', (_req: Request, res: Response) => {
     const vault = readVault();

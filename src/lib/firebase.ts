@@ -27,6 +27,9 @@ import {
   browserLocalPersistence,
   setPersistence,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signInWithCredential,
   GoogleAuthProvider,
   EmailAuthProvider,
   reauthenticateWithCredential,
@@ -1645,28 +1648,83 @@ export function subscribeToFollowersCount(
 // FIREBASE AUTHENTICATION HELPERS
 // ==========================================
 
+const EXPLICIT_LOGOUT_KEY = 'peaceverse_explicit_logout';
+
+function syncSignedInGoogleDirectory(user: FirebaseUser) {
+  resetSessionStart();
+  cachedDirectoryUsers = null;
+  try {
+    localStorage.removeItem(EXPLICIT_LOGOUT_KEY);
+  } catch {}
+  const gName =
+    user.displayName?.trim() ||
+    (user.email ? user.email.split('@')[0] : 'Member');
+  const gAvatar =
+    user.photoURL ||
+    `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(gName)}&backgroundColor=1877f2,0ea5e9,3b82f6`;
+  void syncUserDirectoryProfile(user.uid, gName, user.email || '', gAvatar);
+}
+
+export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
+  if (typeof window === 'undefined' || !resolvedFirebaseConfig.apiKey) return null;
+  try {
+    const result = await getRedirectResult(auth);
+    if (result?.user) {
+      syncSignedInGoogleDirectory(result.user);
+      return result.user;
+    }
+  } catch (err) {
+    console.warn('Google Redirect Result notice:', err);
+  }
+  return null;
+}
+
+export async function signInWithGoogleIdToken(idToken: string): Promise<FirebaseUser | null> {
+  if (!resolvedFirebaseConfig.apiKey || !idToken) return null;
+  try {
+    await ensurePersistentAuthSession();
+    const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(auth, credential);
+    if (result.user) {
+      syncSignedInGoogleDirectory(result.user);
+    }
+    return result.user;
+  } catch (err) {
+    console.warn('Google One Tap Credential Sign-In notice:', err);
+    return null;
+  }
+}
+
 export async function loginWithGoogle(): Promise<FirebaseUser | null> {
   if (!resolvedFirebaseConfig.apiKey) {
     emitApiKeyEnvWarning();
     throw new Error('Firebase API key missing. Set API keys in Vercel Environment Variables, not in code.');
   }
   try {
+    localStorage.removeItem(EXPLICIT_LOGOUT_KEY);
+  } catch {}
+  try {
     await ensurePersistentAuthSession();
     const provider = new GoogleAuthProvider();
     const result = await signInWithPopup(auth, provider);
     if (result.user) {
-      resetSessionStart();
-      cachedDirectoryUsers = null;
-      const gName =
-        result.user.displayName?.trim() ||
-        (result.user.email ? result.user.email.split('@')[0] : 'Member');
-      const gAvatar =
-        result.user.photoURL ||
-        `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(gName)}&backgroundColor=1877f2,0ea5e9,3b82f6`;
-      void syncUserDirectoryProfile(result.user.uid, gName, result.user.email || '', gAvatar);
+      syncSignedInGoogleDirectory(result.user);
     }
     return result.user;
-  } catch (err) {
+  } catch (err: any) {
+    const code = String(err?.code || '');
+    const isTopLevelWindow = (() => {
+      try {
+        return window.self === window.top;
+      } catch {
+        return false;
+      }
+    })();
+    if ((code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') && isTopLevelWindow) {
+      const provider = new GoogleAuthProvider();
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
     console.error('Google Sign-In Error:', err);
     throw err;
   }
@@ -1818,6 +1876,12 @@ export async function resetPassword(email: string): Promise<void> {
 
 export async function logoutUser(): Promise<void> {
   clearSessionStart();
+  try {
+    localStorage.setItem(EXPLICIT_LOGOUT_KEY, 'true');
+  } catch {}
+  try {
+    (window as any).google?.accounts?.id?.disableAutoSelect?.();
+  } catch {}
   await signOut(auth);
 }
 

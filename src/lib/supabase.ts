@@ -276,6 +276,78 @@ export async function insertSupabasePost(
   }
 }
 
+// Save uploaded video into Supabase "videos" table and trigger Edge Function "send-notification" silently
+export async function saveSupabaseVideoAndNotify(
+  post: PostItem,
+  actorId?: string
+): Promise<void> {
+  if (!supabase || post.mediaType !== 'video') return;
+  const videoId = String(post.id || '');
+  const channelId = sanitizeInput(String(post.authorId || actorId || ''), 120);
+  const title = sanitizeInput(post.contentBangla || 'Peaceverse24 Video', 200);
+  const videoUrl = sanitizeUrl(post.mediaUrl || '');
+  const thumbnailUrl = sanitizeUrl(post.thumbnailUrl || '');
+
+  try {
+    await supabase.from('videos').insert([
+      {
+        id: videoId,
+        channel_id: channelId,
+        title,
+        video_url: videoUrl,
+        thumbnail_url: thumbnailUrl || null,
+        category: post.category || 'Community',
+        is_short: Boolean(post.isShort || post.videoKind === 'reel'),
+        duration_seconds:
+          typeof post.durationSeconds === 'number' ? post.durationSeconds : null,
+        created_at: new Date().toISOString(),
+      },
+    ]);
+  } catch {
+    // Silent continue on videos table warning
+  }
+
+  try {
+    await supabase.functions.invoke('send-notification', {
+      body: {
+        video_id: videoId,
+        channel_id: channelId,
+        title,
+      },
+    });
+  } catch {
+    // Do not show any error to user if notification invocation fails
+  }
+}
+
+// Invoke Supabase Edge Function "delete-video" and best-effort delete DB rows
+export async function deleteSupabaseVideoAndEdgeFunction(
+  videoId: string,
+  videoUrl?: string
+): Promise<void> {
+  if (!supabase || !videoId) return;
+  const cleanVideoUrl = sanitizeUrl(videoUrl || '') || String(videoUrl || '');
+  try {
+    await supabase.functions.invoke('delete-video', {
+      body: {
+        video_id: videoId,
+        video_url: cleanVideoUrl,
+      },
+    });
+  } catch (err) {
+    console.warn('Supabase delete-video edge notice:', err);
+  }
+
+  try {
+    await Promise.allSettled([
+      supabase.from('videos').delete().eq('id', videoId),
+      supabase.from('posts').delete().eq('id', videoId),
+    ]);
+  } catch {
+    // Silent cleanup
+  }
+}
+
 export async function syncSupabaseProfile(profile: {
   id: string;
   displayName: string;

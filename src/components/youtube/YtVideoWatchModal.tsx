@@ -11,6 +11,7 @@ import {
   Flag,
   MessageCircle,
   Play,
+  Trash2,
 } from 'lucide-react';
 import { PostItem, UserProfile } from '../../types';
 import { useResolvedMediaUrl, useAttachVideoSrc, isBunnyEmbedUrl } from '../../lib/mediaStorage';
@@ -20,6 +21,7 @@ interface YtVideoWatchModalProps {
   onClose: () => void;
   userProfile: UserProfile;
   isSubscribed: boolean;
+  isOwnVideo?: boolean;
   onToggleSubscribe: (post: PostItem) => void;
   onToggleLike: (postId: string) => void;
   onToggleSave: (postId: string) => void;
@@ -27,6 +29,7 @@ interface YtVideoWatchModalProps {
   onAddComment: (postId: string, text: string) => void;
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
+  onDeleteVideo?: (post: PostItem) => void;
 }
 
 export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
@@ -34,6 +37,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   onClose,
   userProfile,
   isSubscribed,
+  isOwnVideo = false,
   onToggleSubscribe,
   onToggleLike,
   onToggleSave,
@@ -41,6 +45,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   onAddComment,
   onOpenGift,
   onOpenReportBlock,
+  onDeleteVideo,
 }) => {
   const [commentText, setCommentText] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -236,6 +241,17 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                 <Flag className="w-3.5 h-3.5 text-[#DC2626]" />
                 <span>Report</span>
               </button>
+
+              {isOwnVideo && onDeleteVideo && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteVideo(post)}
+                  className="h-9 px-3.5 rounded-full bg-red-50 hover:bg-red-100 text-[#DC2626] border border-red-200 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              )}
             </div>
 
             {/* Comments Section */}

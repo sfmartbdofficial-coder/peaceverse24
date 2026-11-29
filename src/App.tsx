@@ -43,11 +43,11 @@ import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 import { installApp } from './hooks/usePWAInstall';
 import { FirebaseAuthModal } from './components/auth/FirebaseAuthModal';
 import { useLanguage } from './context/LanguageContext';
-import { Loader2, ShieldAlert } from 'lucide-react';
+import { Loader2, ShieldAlert, Trash2 } from 'lucide-react';
 import { onAuthStateChanged, updateProfile, User as FirebaseUser } from 'firebase/auth';
-import { PeaceVerseAuthPage } from './components/landing/PeaceVerseAuthPage';
 import { GlobalPrayerQiblaView } from './components/global/GlobalPrayerQiblaView';
 import { FbBlogView } from './components/facebook/FbBlogView';
+import { tryAutoGoogleOneTapSignIn } from './lib/googleOneTap';
 import {
   GLOBAL_CITIES,
   GlobalCity,
@@ -57,10 +57,17 @@ import {
   fetchPrayerTimesForCity,
   getCachedOrFallbackPrayerSchedule,
 } from './lib/globalPrayer';
-import { fetchSupabasePosts, fetchSupabaseStories, insertSupabasePost } from './lib/supabase';
+import {
+  fetchSupabasePosts,
+  fetchSupabaseStories,
+  insertSupabasePost,
+  saveSupabaseVideoAndNotify,
+  deleteSupabaseVideoAndEdgeFunction,
+} from './lib/supabase';
 import {
   auth,
   loginWithGoogle,
+  consumeGoogleRedirectResult,
   logoutUser,
   testFirebaseConnection,
   seedInitialPostsIfEmpty,
@@ -217,6 +224,10 @@ export default function App() {
     creatorId: string;
     creatorName: string;
   } | null>(null);
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<PostItem | null>(null);
+  const [deleteVideoBusy, setDeleteVideoBusy] = useState(false);
+  const [deletedVideoIds, setDeletedVideoIds] = useState<string[]>([]);
+  const [deleteVideoToast, setDeleteVideoToast] = useState<string | null>(null);
   const { currentLang } = useLanguage();
   const [globalCity, setGlobalCity] = useState<GlobalCity>(
     () => GLOBAL_CITIES.find((c) => c.id === 'dhaka') || GLOBAL_CITIES[0]
@@ -508,7 +519,9 @@ export default function App() {
 
   // Path-based routing for Landing (/), Login (/login), Signup (/signup), Home (/home), and Standalone Admin (/admin)
   const [currentPath, setCurrentPath] = useState<string>(() => {
-    return window.location.pathname || '/';
+    const p = window.location.pathname || '/';
+    if (p === '/index.html' || p === '/login' || p === '/signup') return '/';
+    return p;
   });
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
@@ -640,6 +653,9 @@ export default function App() {
   useHistoryBack(Boolean(activeReelPostId), () => setActiveReelPostId(null), 'reels-player');
   useHistoryBack(Boolean(selectedGiftPost), () => setSelectedGiftPost(null), 'golden-gift');
   useHistoryBack(showGoldenWallet, () => setShowGoldenWallet(false), 'golden-wallet');
+  useHistoryBack(Boolean(deleteConfirmTarget), () => {
+    if (!deleteVideoBusy) setDeleteConfirmTarget(null);
+  }, 'delete-video-confirm');
 
   const navigateToPath = (path: string) => {
     const url = new URL(path, window.location.origin);
@@ -662,12 +678,22 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Auto-detect Gmail on the user's phone via Google One Tap / FedCM without blocking the public video feed
+  useEffect(() => {
+    if (isAuthChecking || firebaseUser || showAdminPortal) return;
+    const timer = window.setTimeout(() => {
+      void tryAutoGoogleOneTapSignIn();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [isAuthChecking, firebaseUser, showAdminPortal]);
+
   // Sync Firebase Auth State & Enforce Landing / Home redirection rules
   useEffect(() => {
     let authReady = false;
     let cancelled = false;
     let latestObservedUser: FirebaseUser | null = auth.currentUser;
 
+    void consumeGoogleRedirectResult();
     Promise.resolve(typeof auth.authStateReady === 'function' ? auth.authStateReady() : undefined)
       .catch(() => {})
       .finally(() => {
@@ -1915,6 +1941,9 @@ export default function App() {
     try {
       const dbWrites = Promise.allSettled([
         insertSupabasePost(sanitizedPost, firebaseUser?.uid || userProfile.id),
+        ...(sanitizedPost.mediaType === 'video'
+          ? [saveSupabaseVideoAndNotify(sanitizedPost, firebaseUser?.uid || userProfile.id)]
+          : []),
         createRealtimePost(sanitizedPost),
       ]);
       const dbMaxWait = new Promise<void>((resolve) => window.setTimeout(resolve, 2200));
@@ -1993,6 +2022,9 @@ export default function App() {
     try {
       await Promise.allSettled([
         insertSupabasePost(taggedReel, resolvedOwnerUid),
+        ...(taggedReel.mediaType === 'video'
+          ? [saveSupabaseVideoAndNotify(taggedReel, resolvedOwnerUid)]
+          : []),
         createRealtimePost(taggedReel),
       ]);
     } catch (err) {
@@ -2054,7 +2086,30 @@ export default function App() {
   // Handle delete post with Realtime Firestore sync
   const handleDeletePost = (postId: string) => {
     setPosts((prev) => prev.filter((p) => p.id !== postId));
+    setDeletedVideoIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]));
     deleteRealtimePost(postId);
+  };
+
+  // Confirm delete video + invoke Supabase Edge Function 'delete-video'
+  const handleConfirmDeleteVideo = async () => {
+    const target = deleteConfirmTarget;
+    if (!target || deleteVideoBusy) return;
+    setDeleteVideoBusy(true);
+    try {
+      await deleteSupabaseVideoAndEdgeFunction(target.id, target.mediaUrl);
+      handleDeletePost(target.id);
+      if (watchingVideoPost?.id === target.id) {
+        setWatchingVideoPost(null);
+      }
+      if (activeReelPostId === target.id) {
+        setActiveReelPostId(null);
+      }
+      setDeleteConfirmTarget(null);
+      setDeleteVideoToast('ভিডিও ডিলিট হয়ে গেছে');
+      window.setTimeout(() => setDeleteVideoToast(null), 4000);
+    } finally {
+      setDeleteVideoBusy(false);
+    }
   };
 
   // Handle friend confirmation in notifications & Friends view
@@ -2461,19 +2516,20 @@ export default function App() {
 
   // Peaceverse24 YouTube Feed (Showcase + Real-time Firestore/Uploaded videos)
   const youtubeFeedPosts = React.useMemo(() => {
+    const deletedSet = new Set(deletedVideoIds);
     const map = new Map<string, PostItem>();
     posts.forEach((p) => {
-      if (p && p.id) map.set(p.id, p);
+      if (p && p.id && !deletedSet.has(p.id)) map.set(p.id, p);
     });
     SHOWCASE_VIDEOS.forEach((sv) => {
-      if (!map.has(sv.id)) {
+      if (!map.has(sv.id) && !deletedSet.has(sv.id)) {
         map.set(sv.id, sv);
       }
     });
     return Array.from(map.values()).sort(
       (a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0)
     );
-  }, [posts]);
+  }, [posts, deletedVideoIds]);
 
   const handleToggleSubscribeCreator = React.useCallback(
     (post: PostItem) => {
@@ -2661,31 +2717,6 @@ export default function App() {
         onModeratePost={handleModeratePost}
         onBroadcastNotification={addLocalBroadcastNotification}
         userProfile={effectiveProfile}
-      />
-    );
-  }
-
-  // 2. Optional Dedicated Auth Pages: /login and /signup
-  if (currentPath === '/login') {
-    return (
-      <PeaceVerseAuthPage
-        initialMode="login"
-        currentUser={firebaseUser}
-        onNavigateHome={() => navigateToPath('/')}
-        onNavigateTo={navigateToPath}
-        onLogout={handleLogout}
-      />
-    );
-  }
-
-  if (currentPath === '/signup') {
-    return (
-      <PeaceVerseAuthPage
-        initialMode="signup"
-        currentUser={firebaseUser}
-        onNavigateHome={() => navigateToPath('/')}
-        onNavigateTo={navigateToPath}
-        onLogout={handleLogout}
       />
     );
   }
@@ -2965,6 +2996,7 @@ export default function App() {
             }}
             onUnblockCreator={handleToggleBlockCreator}
             onOpenLegalTab={(tab) => setLegalModalTab(tab)}
+            onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
             onLogout={handleLogout}
           />
         ) : (
@@ -2972,6 +3004,8 @@ export default function App() {
           <YtHomeFeed
             posts={youtubeFeedPosts}
             isAuthenticated={Boolean(firebaseUser)}
+            currentUserId={firebaseUser?.uid || effectiveProfile.id}
+            currentUserName={effectiveProfile.name}
             searchQuery={searchQuery}
             blockedCreatorIds={blockedCreatorIds}
             followsTick={followsTick}
@@ -2995,6 +3029,7 @@ export default function App() {
                 creatorName: p.author.name,
               })
             }
+            onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
             onOpenUpload={() => openCreateOrUpload('choose')}
             onOpenEmailAuth={() => {
               setAuthModalInitialShowEmail(true);
@@ -3066,6 +3101,16 @@ export default function App() {
               )
             : false
         }
+        isOwnVideo={
+          activeWatchingPost
+            ? Boolean(
+                (firebaseUser?.uid &&
+                  activeWatchingPost.authorId &&
+                  activeWatchingPost.authorId === firebaseUser.uid) ||
+                  matchesProfileAuthor(activeWatchingPost, effectiveProfile)
+              )
+            : false
+        }
         onToggleSubscribe={handleToggleSubscribeCreator}
         onToggleLike={(postId) => handleToggleReaction(postId, 'like')}
         onToggleSave={handleToggleSave}
@@ -3081,7 +3126,54 @@ export default function App() {
             creatorName: p.author.name,
           })
         }
+        onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
       />
+
+      {/* 5.5 Delete Video Confirmation Dialog */}
+      {deleteConfirmTarget && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl border border-zinc-200 shadow-2xl p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-red-50 text-[#DC2626] flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-zinc-950">
+                  আপনি কি ডিলিট করতে চান?
+                </h3>
+                <p className="text-xs text-zinc-500 truncate mt-0.5">
+                  {deleteConfirmTarget.contentBangla || 'Peaceverse24 Video'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={deleteVideoBusy}
+                onClick={() => setDeleteConfirmTarget(null)}
+                className="flex-1 h-10 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                না, বাতিল করুন
+              </button>
+              <button
+                type="button"
+                disabled={deleteVideoBusy}
+                onClick={() => void handleConfirmDeleteVideo()}
+                className="flex-1 h-10 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deleteVideoBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>হ্যাঁ, ডিলিট করুন</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteVideoToast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[75] bg-[#16A34A] text-white text-xs font-extrabold px-5 py-2.5 rounded-full shadow-xl">
+          {deleteVideoToast}
+        </div>
+      )}
 
       {/* 6. 20 Peace Gifts Modal (Small, Medium, Big, Monster — 60% Host Beans / 40% App) */}
       <YtGiftModal

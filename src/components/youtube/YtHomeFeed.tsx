@@ -8,6 +8,8 @@ import { useResolvedMediaUrl } from '../../lib/mediaStorage';
 interface YtHomeFeedProps {
   posts: PostItem[];
   isAuthenticated?: boolean;
+  currentUserId?: string;
+  currentUserName?: string;
   searchQuery: string;
   blockedCreatorIds: string[];
   followsTick: number;
@@ -20,6 +22,7 @@ interface YtHomeFeedProps {
   onToggleSave: (postId: string) => void;
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
+  onDeleteVideo?: (post: PostItem) => void;
   onOpenUpload: () => void;
   onOpenEmailAuth?: () => void;
 }
@@ -89,6 +92,8 @@ const ShortShelfCard: React.FC<{
 export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   posts,
   isAuthenticated = false,
+  currentUserId,
+  currentUserName,
   searchQuery,
   blockedCreatorIds,
   followsTick,
@@ -101,6 +106,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onToggleSave,
   onOpenGift,
   onOpenReportBlock,
+  onDeleteVideo,
   onOpenUpload,
   onOpenEmailAuth,
 }) => {
@@ -230,11 +236,19 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
           {mainVideos.map((post) => {
             void followsTick;
             const isSub = isTargetFollowedLocally(post.authorId, post.author.name);
+            const isOwn =
+              Boolean(currentUserId && post.authorId && post.authorId === currentUserId) ||
+              Boolean(
+                isAuthenticated &&
+                  currentUserName &&
+                  post.author?.name?.trim().toLowerCase() === currentUserName.trim().toLowerCase()
+              );
             return (
               <YtVideoCard
                 key={post.id}
                 post={post}
                 isSubscribed={isSub}
+                isOwnVideo={isOwn}
                 onToggleSubscribe={onToggleSubscribe}
                 onWatchVideo={onWatchVideo}
                 onToggleLike={onToggleLike}
@@ -243,6 +257,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
                 onToggleSave={onToggleSave}
                 onOpenGift={onOpenGift}
                 onOpenReportBlock={onOpenReportBlock}
+                onDeleteVideo={onDeleteVideo}
               />
             );
           })}

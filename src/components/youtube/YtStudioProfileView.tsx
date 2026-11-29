@@ -11,7 +11,6 @@ import {
   Loader2,
   Upload,
   LogOut,
-  Shield,
   FileText,
   Sparkles,
   Play,
@@ -19,6 +18,7 @@ import {
   Pencil,
   Camera,
   LogIn,
+  Trash2,
 } from 'lucide-react';
 import { PostItem, UserProfile, NidVerificationData } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
@@ -43,6 +43,7 @@ interface YtStudioProfileViewProps {
   onSaveNidVerification: (nid: NidVerificationData) => Promise<void> | void;
   onUnblockCreator: (creatorId: string) => void;
   onOpenLegalTab?: (tab: 'privacy' | 'terms' | 'guidelines') => void;
+  onDeleteVideo?: (post: PostItem) => void;
   onLogout: () => void;
 }
 
@@ -62,6 +63,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   onSaveNidVerification,
   onUnblockCreator,
   onOpenLegalTab,
+  onDeleteVideo,
   onLogout,
 }) => {
   const { currentLang, setLanguage } = useLanguage();
@@ -536,31 +538,46 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {myPosts.map((post) => (
-                <button
+                <div
                   key={post.id}
-                  type="button"
-                  onClick={() => onWatchVideo(post)}
-                  className="bg-white border border-zinc-200 hover:border-[#DC2626] rounded-2xl p-3 flex items-center gap-3 text-left cursor-pointer transition-colors"
+                  className="bg-white border border-zinc-200 hover:border-[#DC2626] rounded-2xl p-3 flex items-center gap-3 transition-colors"
                 >
-                  <div className="w-28 aspect-video rounded-xl bg-zinc-900 overflow-hidden shrink-0 flex items-center justify-center relative">
-                    {post.thumbnailUrl ? (
-                      <img src={post.thumbnailUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <Play className="w-5 h-5 text-white fill-white" />
-                    )}
-                    <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-bold">
-                      {post.duration || '01:00'}
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-extrabold text-zinc-950 line-clamp-2">
-                      {post.contentBangla}
-                    </p>
-                    <p className="text-[11px] text-zinc-500 mt-1">
-                      {(post.viewsCount || 1).toLocaleString()} views · {post.reactions.total} likes
-                    </p>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onWatchVideo(post)}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <div className="w-28 aspect-video rounded-xl bg-zinc-900 overflow-hidden shrink-0 flex items-center justify-center relative">
+                      {post.thumbnailUrl ? (
+                        <img src={post.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <Play className="w-5 h-5 text-white fill-white" />
+                      )}
+                      <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-bold">
+                        {post.duration || '01:00'}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-extrabold text-zinc-950 line-clamp-2">
+                        {post.contentBangla}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 mt-1">
+                        {(post.viewsCount || 1).toLocaleString()} views · {post.reactions.total} likes
+                      </p>
+                    </div>
+                  </button>
+                  {onDeleteVideo && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteVideo(post)}
+                      className="h-9 px-3 rounded-xl bg-red-50 hover:bg-red-100 text-[#DC2626] text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      aria-label="Delete video"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Delete</span>
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
           )}
