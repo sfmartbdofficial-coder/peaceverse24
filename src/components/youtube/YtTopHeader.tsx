@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, X, Film, Coins, Tv, Plus } from 'lucide-react';
+import { Search, X, Film, Coins, Tv, Plus, Download } from 'lucide-react';
 import { Peaceverse24Logo } from './Peaceverse24Logo';
 import { UserProfile } from '../../types';
 
@@ -8,6 +8,7 @@ interface YtTopHeaderProps {
   isAuthenticated?: boolean;
   hasChannel?: boolean;
   googleLoginBusy?: boolean;
+  isAppInstalled?: boolean;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSearchSubmit?: () => void;
@@ -20,6 +21,7 @@ interface YtTopHeaderProps {
   onContinueWithGoogle?: () => void;
   onOpenCreateChannel?: () => void;
   onOpenUpload?: () => void;
+  onInstallApp?: () => void;
 }
 
 export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
@@ -27,6 +29,7 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   isAuthenticated = false,
   hasChannel = false,
   googleLoginBusy = false,
+  isAppInstalled = false,
   searchQuery,
   onSearchChange,
   onSearchSubmit,
@@ -39,6 +42,7 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   onContinueWithGoogle,
   onOpenCreateChannel,
   onOpenUpload,
+  onInstallApp,
 }) => {
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
 
@@ -101,6 +105,19 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 <Film className="w-3.5 h-3.5" />
                 <span className={isAuthenticated ? '' : 'hidden md:inline'}>Shorts</span>
               </button>
+
+              {!isAppInstalled && onInstallApp && (
+                <button
+                  type="button"
+                  onClick={onInstallApp}
+                  className="h-9 px-2.5 sm:px-3 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#15803D] text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  aria-label="অ্যাপ ইন্সটল করুন"
+                  title="Peaceverse24 অ্যাপ ইন্সটল করুন"
+                >
+                  <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>ইন্সটল</span>
+                </button>
+              )}
 
               {isAuthenticated && (
                 <button

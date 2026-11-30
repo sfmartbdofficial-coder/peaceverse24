@@ -90,12 +90,24 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({ onClose }) => 
               <span>ইন্সটল</span>
             </button>
 
-            {showCompactHint && !canPromptDirectly && (
-              <p className="text-[11px] text-[#65676B] bg-[#F0F2F5] rounded-lg px-3 py-2 leading-snug">
-                {isIOS
-                  ? 'সাফারি Share (📤) → "Add to Home Screen" ট্যাপ করুন।'
-                  : 'ব্রাউজার মেনু (⋮) → "Install app" বা "Add to Home screen" এ ট্যাপ করুন।'}
-              </p>
+            {(!canPromptDirectly || showCompactHint) && (
+              <div className="text-[11px] text-[#65676B] bg-[#F0F2F5] rounded-xl px-3 py-2.5 leading-relaxed space-y-1 text-left">
+                <p className="font-bold text-zinc-800">
+                  {isIOS
+                    ? 'iPhone / iPad (Safari):'
+                    : 'মোবাইল / ডেস্কটপ ব্রাউজার:'}
+                </p>
+                <p>
+                  {isIOS
+                    ? '১. Safari নিচে Share (📤) বাটনে ট্যাপ করুন → "Add to Home Screen" সিলেক্ট করুন।'
+                    : '১. ব্রাউজার মেনু (⋮) → "Install app" অথবা "Add to Home screen" এ ট্যাপ করুন।'}
+                </p>
+                {!isIOS && (
+                  <p className="text-[10px] text-zinc-500">
+                    (দ্রষ্টব্য: প্রিভিউ ফ্রেমের ভেতরে ব্রাউজার সরাসরি পপ-আপ দেয় না; মূল সাইট peaceverse24.com বা নতুন ট্যাবে খুললে ১ ক্লিকেই ইন্সটল পপ-আপ আসবে।)
+                  </p>
+                )}
+              </div>
             )}
           </>
         )}

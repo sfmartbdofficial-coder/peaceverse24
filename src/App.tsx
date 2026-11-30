@@ -38,9 +38,10 @@ import { SHOWCASE_VIDEOS } from './data/youtubeShowcase';
 import { PeaceGift, calculateGiftSplit } from './data/peaceGifts';
 import { AdminMasterHub } from './components/admin/AdminMasterHub';
 import { LegalModal, LegalTabType } from './components/legal/LegalModal';
+import { PWAInstallBanner } from './components/pwa/PWAInstallBanner';
 import { PWAInstallModal } from './components/pwa/PWAInstallModal';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
-import { installApp } from './hooks/usePWAInstall';
+import { installApp, usePWAInstall } from './hooks/usePWAInstall';
 import { FirebaseAuthModal } from './components/auth/FirebaseAuthModal';
 import { useLanguage } from './context/LanguageContext';
 import { Loader2, ShieldAlert, Trash2 } from 'lucide-react';
@@ -462,6 +463,7 @@ export default function App() {
   });
 
   // PWA In-App Install Modal state (supports direct #install hash)
+  const { isInstalled: isPwaInstalled } = usePWAInstall();
   const [showInstallModal, setShowInstallModal] = useState(() => {
     return window.location.hash === '#install';
   });
@@ -2856,6 +2858,7 @@ export default function App() {
           isAuthenticated={Boolean(firebaseUser)}
           hasChannel={Boolean(effectiveProfile.isCreator)}
           googleLoginBusy={googleLoginBusy}
+          isAppInstalled={isPwaInstalled}
           searchQuery={searchQuery}
           onSearchChange={(q) => {
             setSearchQuery(q);
@@ -2891,6 +2894,9 @@ export default function App() {
           }}
           onOpenCreateChannel={() => setShowCreateChannelModal(true)}
           onOpenUpload={() => openCreateOrUpload('choose')}
+          onInstallApp={() => {
+            void installApp(() => setShowInstallModal(true));
+          }}
         />
       )}
 
@@ -2997,6 +3003,10 @@ export default function App() {
             onUnblockCreator={handleToggleBlockCreator}
             onOpenLegalTab={(tab) => setLegalModalTab(tab)}
             onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
+            isAppInstalled={isPwaInstalled}
+            onInstallApp={() => {
+              void installApp(() => setShowInstallModal(true));
+            }}
             onLogout={handleLogout}
           />
         ) : (
@@ -3257,6 +3267,10 @@ export default function App() {
           initialTab={legalModalTab}
           onClose={() => setLegalModalTab(null)}
         />
+      )}
+
+      {!isShortsTab && (
+        <PWAInstallBanner onOpenGuide={() => setShowInstallModal(true)} />
       )}
 
       {showInstallModal && (

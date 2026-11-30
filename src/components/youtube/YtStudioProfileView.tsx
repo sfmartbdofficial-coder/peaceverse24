@@ -19,6 +19,7 @@ import {
   Camera,
   LogIn,
   Trash2,
+  Download,
 } from 'lucide-react';
 import { PostItem, UserProfile, NidVerificationData } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
@@ -44,6 +45,8 @@ interface YtStudioProfileViewProps {
   onUnblockCreator: (creatorId: string) => void;
   onOpenLegalTab?: (tab: 'privacy' | 'terms' | 'guidelines') => void;
   onDeleteVideo?: (post: PostItem) => void;
+  onInstallApp?: () => void;
+  isAppInstalled?: boolean;
   onLogout: () => void;
 }
 
@@ -64,6 +67,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   onUnblockCreator,
   onOpenLegalTab,
   onDeleteVideo,
+  onInstallApp,
+  isAppInstalled = false,
   onLogout,
 }) => {
   const { currentLang, setLanguage } = useLanguage();
@@ -829,6 +834,25 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               </button>
             </div>
           </div>
+
+          {!isAppInstalled && onInstallApp && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-extrabold text-zinc-950">Peaceverse24 App</p>
+                <p className="text-xs text-zinc-600">
+                  ফোনে বা ডেস্কটপে ১ ক্লিকে অ্যাপ হিসেবে ইন্সটল করুন
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onInstallApp}
+                className="h-9 px-3.5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>অ্যাপ ইন্সটল</span>
+              </button>
+            </div>
+          )}
 
           {onOpenLegalTab && (
             <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-200">
