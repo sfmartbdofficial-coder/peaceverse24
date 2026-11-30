@@ -59,6 +59,12 @@ if (isCiBuild) {
     ''
   ).trim();
 
+  const pixabayApiKey = (
+    process.env.PIXABAY_API_KEY ||
+    process.env.VITE_PIXABAY_API_KEY ||
+    ''
+  ).trim();
+
   const targetPath = path.resolve(process.cwd(), 'worker', 'build-env.ts');
   const content = [
     '// Generated inside ephemeral CI build container for server-side Cloudflare Worker only.',
@@ -71,6 +77,7 @@ if (isCiBuild) {
     `export const BUILD_BUNNY_STREAM_LIBRARY_ID = ${JSON.stringify(bunnyStreamLibraryId)};`,
     `export const BUILD_BUNNY_STREAM_API_KEY = ${JSON.stringify(bunnyStreamApiKey)};`,
     `export const BUILD_BUNNY_STREAM_CDN_HOST = ${JSON.stringify(bunnyStreamCdnHost)};`,
+    `export const BUILD_PIXABAY_API_KEY = ${JSON.stringify(pixabayApiKey)};`,
     '',
   ].join('\n');
 

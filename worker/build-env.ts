@@ -9,3 +9,5 @@ export const BUILD_BUNNY_CDN_URL = '';
 export const BUILD_BUNNY_STREAM_LIBRARY_ID = '';
 export const BUILD_BUNNY_STREAM_API_KEY = '';
 export const BUILD_BUNNY_STREAM_CDN_HOST = '';
+export const BUILD_PIXABAY_API_KEY = '';
+

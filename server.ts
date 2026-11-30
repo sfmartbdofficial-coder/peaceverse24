@@ -2363,6 +2363,63 @@ app.get('/api/geo', (req, res) => {
   });
 });
 
+app.get('/api/pixabay/search', async (req, res) => {
+  try {
+    const apiKey =
+      process.env.PIXABAY_API_KEY?.trim() ||
+      process.env.VITE_PIXABAY_API_KEY?.trim() ||
+      '';
+    if (!apiKey || apiKey.includes('YOUR_')) {
+      return res.status(503).json({
+        ok: false,
+        code: 'PIXABAY_NOT_CONFIGURED',
+        error: 'PIXABAY_API_KEY is not configured in environment variables.',
+      });
+    }
+
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
+    const query = sanitizeServerText(rawQuery, 100) || 'islamic background';
+    const upstreamUrl = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&image_type=photo&per_page=20&safesearch=true`;
+
+    const upstreamRes = await fetch(upstreamUrl, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!upstreamRes.ok) {
+      const errText = await upstreamRes.text().catch(() => '');
+      return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
+        ok: false,
+        error: errText || `Pixabay API error (${upstreamRes.status})`,
+      });
+    }
+
+    const data: any = await upstreamRes.json();
+    const hits = Array.isArray(data?.hits)
+      ? data.hits.slice(0, 20).map((item: any) => ({
+          id: item.id,
+          tags: typeof item.tags === 'string' ? item.tags : '',
+          previewURL: item.previewURL || item.webformatURL || '',
+          webformatURL: item.webformatURL || item.previewURL || '',
+          largeImageURL: item.largeImageURL || item.webformatURL || '',
+          user: typeof item.user === 'string' ? item.user : 'Pixabay Creator',
+          imageWidth: Number(item.imageWidth) || 1280,
+          imageHeight: Number(item.imageHeight) || 720,
+        }))
+      : [];
+
+    return res.json({
+      ok: true,
+      query,
+      totalHits: Number(data?.totalHits) || hits.length,
+      hits,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || 'Failed to fetch Stock Library images.',
+    });
+  }
+});
+
 app.post('/api/zego/token', async (req, res) => {
   try {
     const verified = await verifyFirebaseBearerToken(req.headers.authorization);

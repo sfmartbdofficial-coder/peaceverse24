@@ -3003,6 +3003,8 @@ export default function App() {
             onUnblockCreator={handleToggleBlockCreator}
             onOpenLegalTab={(tab) => setLegalModalTab(tab)}
             onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
+            onPostCreated={handlePostCreated}
+            onGoLive={() => navigateToTab('live')}
             isAppInstalled={isPwaInstalled}
             onInstallApp={() => {
               void installApp(() => setShowInstallModal(true));

@@ -10,10 +10,12 @@ import {
   CheckCircle2,
   AlertCircle,
   ArrowLeft,
+  Sparkles,
 } from 'lucide-react';
 import { PostItem, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
 import { sanitizeInput } from '../../utils/security';
+import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 
 interface YtUploadModalProps {
   isOpen: boolean;
@@ -77,6 +79,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
   const [videoDurationSec, setVideoDurationSec] = useState<number>(0);
   const [thumbFile, setThumbFile] = useState<File | null>(null);
   const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string>('');
+  const [stockThumbUrl, setStockThumbUrl] = useState<string>('');
+  const [stockThumbMeta, setStockThumbMeta] = useState<{ author: string; tags: string } | null>(null);
+  const [showStockLibrary, setShowStockLibrary] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -128,8 +133,12 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
   const handleThumbPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !file.type.startsWith('image/')) return;
-    if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+    if (thumbPreviewUrl && thumbPreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(thumbPreviewUrl);
+    }
     setThumbFile(file);
+    setStockThumbUrl('');
+    setStockThumbMeta(null);
     setThumbPreviewUrl(URL.createObjectURL(file));
   };
 
@@ -157,7 +166,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
           setProgress(Math.min(90, Math.max(5, Math.round(pct * 0.9)))),
       });
 
-      let uploadedThumbUrl: string | undefined;
+      let uploadedThumbUrl: string | undefined = stockThumbUrl || undefined;
       if (thumbFile) {
         uploadedThumbUrl = await uploadMediaFile(thumbFile, {
           mimeType: thumbFile.type || 'image/jpeg',
@@ -221,6 +230,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
       setTitle('');
       setVideoFile(null);
       setThumbFile(null);
+      setStockThumbUrl('');
+      setStockThumbMeta(null);
+      setThumbPreviewUrl('');
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Upload failed. Please check your connection and try again.');
@@ -229,9 +241,15 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
     }
   };
 
+  const activeThumbPreview = thumbPreviewUrl || stockThumbUrl;
+
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[92vh]">
+      <div
+        className={`w-full ${
+          step === 'choose' ? 'max-w-lg' : 'max-w-3xl'
+        } bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[92vh] transition-all`}
+      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -320,160 +338,235 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
             </button>
           </div>
         ) : (
-          /* Step 2: Easy Upload Form (Video -> Title, Hashtag, Thumbnail -> Done!) */
-          <form onSubmit={handlePublish} className="p-5 space-y-4 overflow-y-auto">
-            {errorMsg && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-[#DC2626] text-xs font-bold flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-            {infoMsg && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[#16A34A] text-xs font-bold flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{infoMsg}</span>
-              </div>
-            )}
+          /* Step 2: Easy Upload Form + Right-Side Stock Library Sidebar */
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <div className="flex flex-col md:flex-row gap-4 sm:gap-5 items-start">
+              <form onSubmit={handlePublish} className="w-full flex-1 space-y-4">
+                {errorMsg && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-[#DC2626] text-xs font-bold flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+                {infoMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[#16A34A] text-xs font-bold flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{infoMsg}</span>
+                  </div>
+                )}
 
-            {/* Video Picker */}
-            <label className="block border-2 border-dashed border-zinc-300 hover:border-[#16A34A] rounded-2xl p-4 text-center cursor-pointer transition-colors bg-zinc-50">
-              <input
-                type="file"
-                accept="video/*"
-                onChange={handleVideoPick}
-                disabled={uploading}
-                className="hidden"
-              />
-              {videoFile ? (
-                <div className="space-y-2">
-                  <video
-                    src={videoPreviewUrl}
-                    controls
-                    className="w-full max-h-44 rounded-xl bg-black mx-auto"
+                {/* Video Picker */}
+                <label className="block border-2 border-dashed border-zinc-300 hover:border-[#16A34A] rounded-2xl p-4 text-center cursor-pointer transition-colors bg-zinc-50">
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={handleVideoPick}
+                    disabled={uploading}
+                    className="hidden"
                   />
-                  <p className="text-xs font-bold text-[#16A34A] flex items-center justify-center gap-1">
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span className="truncate max-w-[260px]">{videoFile.name}</span>
-                    {videoDurationSec > 0 && <span>({formatSeconds(videoDurationSec)})</span>}
-                  </p>
-                </div>
-              ) : (
-                <div className="py-4 space-y-1.5">
-                  <Upload className="w-7 h-7 text-[#DC2626] mx-auto" />
-                  <p className="text-sm font-extrabold text-zinc-900">
-                    Choose {isShortMode ? 'Short Video (15s - 3m)' : 'Video File'}
-                  </p>
-                  <p className="text-xs text-zinc-500">MP4, MOV, WebM · Halal &amp; Peaceful only</p>
-                </div>
-              )}
-            </label>
-
-            {/* Title */}
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">Video Title</label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Write a clear, peaceful video title..."
-                maxLength={140}
-                className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 text-sm text-zinc-950 focus:outline-none focus:border-[#16A34A]"
-              />
-            </div>
-
-            {/* Hashtags & Category */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Hashtags</label>
-                <input
-                  type="text"
-                  value={hashtagsText}
-                  onChange={(e) => setHashtagsText(e.target.value)}
-                  placeholder="#Quran #Peace #Bangladesh"
-                  className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:border-[#16A34A]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Category</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-900 bg-white focus:outline-none focus:border-[#16A34A]"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Thumbnail Picker */}
-            <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-zinc-200 hover:bg-zinc-50 cursor-pointer">
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleThumbPick}
-                disabled={uploading}
-                className="hidden"
-              />
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-10 h-10 rounded-lg bg-zinc-100 flex items-center justify-center shrink-0 overflow-hidden">
-                  {thumbPreviewUrl ? (
-                    <img src={thumbPreviewUrl} alt="Thumbnail" className="w-full h-full object-cover" />
+                  {videoFile ? (
+                    <div className="space-y-2">
+                      <video
+                        src={videoPreviewUrl}
+                        controls
+                        className="w-full max-h-44 rounded-xl bg-black mx-auto"
+                      />
+                      <p className="text-xs font-bold text-[#16A34A] flex items-center justify-center gap-1">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span className="truncate max-w-[260px]">{videoFile.name}</span>
+                        {videoDurationSec > 0 && <span>({formatSeconds(videoDurationSec)})</span>}
+                      </p>
+                    </div>
                   ) : (
-                    <ImageIcon className="w-5 h-5 text-zinc-500" />
+                    <div className="py-4 space-y-1.5">
+                      <Upload className="w-7 h-7 text-[#DC2626] mx-auto" />
+                      <p className="text-sm font-extrabold text-zinc-900">
+                        Choose {isShortMode ? 'Short Video (15s - 3m)' : 'Video File'}
+                      </p>
+                      <p className="text-xs text-zinc-500">MP4, MOV, WebM · Halal &amp; Peaceful only</p>
+                    </div>
                   )}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-zinc-900 truncate">
-                    {thumbFile ? thumbFile.name : 'Add Custom Thumbnail (Optional)'}
-                  </p>
-                  <p className="text-[11px] text-zinc-500">16:9 JPG or PNG recommended</p>
-                </div>
-              </div>
-              <span className="text-xs font-bold text-[#16A34A] shrink-0">Choose</span>
-            </label>
+                </label>
 
-            {/* Upload Progress Bar */}
-            {uploading && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-bold text-zinc-800">
-                  <span className="flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#DC2626]" />
-                    <span>Uploading to Peaceverse24...</span>
-                  </span>
-                  <span>{progress}%</span>
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-zinc-200 overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-[#DC2626] to-[#16A34A] transition-all duration-300"
-                    style={{ width: `${progress}%` }}
+                {/* Title */}
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Video Title</label>
+                  <input
+                    type="text"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Write a clear, peaceful video title..."
+                    maxLength={140}
+                    className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 text-sm text-zinc-950 focus:outline-none focus:border-[#16A34A]"
                   />
                 </div>
-              </div>
-            )}
 
-            <button
-              type="submit"
-              disabled={uploading}
-              className="w-full h-12 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
-            >
-              {uploading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Publishing ({progress}%)...</span>
-                </>
-              ) : (
-                <span>Publish Now — Done!</span>
-              )}
-            </button>
-          </form>
+                {/* Hashtags & Category */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-700 mb-1">Hashtags</label>
+                    <input
+                      type="text"
+                      value={hashtagsText}
+                      onChange={(e) => setHashtagsText(e.target.value)}
+                      placeholder="#Quran #Peace #Bangladesh"
+                      className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:border-[#16A34A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-700 mb-1">Category</label>
+                    <select
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-900 bg-white focus:outline-none focus:border-[#16A34A]"
+                    >
+                      {CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Thumbnail Picker */}
+                <div className="flex items-center justify-between gap-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/70">
+                  <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleThumbPick}
+                      disabled={uploading}
+                      className="hidden"
+                    />
+                    <span className="w-14 aspect-video rounded-lg bg-zinc-200 flex items-center justify-center shrink-0 overflow-hidden border border-zinc-300">
+                      {activeThumbPreview ? (
+                        <img src={activeThumbPreview} alt="Thumbnail" className="w-full h-full object-cover" />
+                      ) : (
+                        <ImageIcon className="w-5 h-5 text-zinc-500" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-zinc-900 truncate">
+                        {thumbFile
+                          ? thumbFile.name
+                          : stockThumbUrl
+                          ? `Stock Image Selected (${stockThumbMeta?.author || 'Pixabay'})`
+                          : 'Add Custom Thumbnail (Optional)'}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        Upload JPG/PNG or pick from Stock Library
+                      </p>
+                    </div>
+                  </label>
+                  {activeThumbPreview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setThumbFile(null);
+                        setThumbPreviewUrl('');
+                        setStockThumbUrl('');
+                        setStockThumbMeta(null);
+                      }}
+                      className="text-[11px] font-bold text-zinc-500 hover:text-zinc-900 px-2 py-1 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {/* Upload Progress Bar */}
+                {uploading && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-zinc-800">
+                      <span className="flex items-center gap-1.5">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#DC2626]" />
+                        <span>Uploading to Peaceverse24...</span>
+                      </span>
+                      <span>{progress}%</span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-zinc-200 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#DC2626] to-[#16A34A] transition-all duration-300"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={uploading}
+                  className="w-full h-12 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  {uploading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Publishing ({progress}%)...</span>
+                    </>
+                  ) : (
+                    <span>Publish Now — Done!</span>
+                  )}
+                </button>
+              </form>
+
+              {/* Right Sidebar: Dark Islamic Stock Library Card */}
+              <aside className="w-full md:w-60 shrink-0 rounded-2xl bg-[#07110d] text-zinc-100 border border-emerald-500/25 p-4 space-y-3 shadow-lg">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-white">Creator Assets</p>
+                    <p className="text-[10px] text-emerald-300/80">Peaceverse24 Studio</p>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-zinc-300 leading-relaxed">
+                  Browse free Halal Islamic backgrounds, mosque visuals, Quran &amp; nature thumbnails.
+                </p>
+
+                {stockThumbUrl && (
+                  <div className="rounded-xl overflow-hidden border border-emerald-400/40 bg-black/40">
+                    <img
+                      src={stockThumbUrl}
+                      alt="Selected stock thumbnail"
+                      className="w-full aspect-video object-cover"
+                    />
+                    <p className="px-2 py-1 text-[10px] font-bold text-emerald-300 truncate">
+                      ✓ Added to Thumbnail
+                    </p>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => setShowStockLibrary(true)}
+                  className="w-full h-10 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Stock Library</span>
+                </button>
+              </aside>
+            </div>
+          </div>
         )}
       </div>
+
+      <YtStockLibraryPanel
+        isOpen={showStockLibrary}
+        selectedImageUrl={stockThumbUrl}
+        onClose={() => setShowStockLibrary(false)}
+        onSelectImage={(img) => {
+          setThumbFile(null);
+          setThumbPreviewUrl('');
+          setStockThumbUrl(img.url);
+          setStockThumbMeta({ author: img.author, tags: img.tags });
+        }}
+      />
     </div>
   );
 };

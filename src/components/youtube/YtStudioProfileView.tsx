@@ -20,13 +20,17 @@ import {
   LogIn,
   Trash2,
   Download,
+  Image as ImageIcon,
+  Radio,
 } from 'lucide-react';
 import { PostItem, UserProfile, NidVerificationData } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
 import { submitContentReportToFirestore } from '../../lib/firebase';
 import { useLanguage } from '../../context/LanguageContext';
+import { sanitizeInput } from '../../utils/security';
+import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 
-export type StudioTab = 'videos' | 'wallet' | 'nid' | 'safety' | 'settings';
+export type StudioTab = 'upload' | 'videos' | 'wallet' | 'nid' | 'safety' | 'settings';
 
 interface YtStudioProfileViewProps {
   userProfile: UserProfile;
@@ -45,9 +49,46 @@ interface YtStudioProfileViewProps {
   onUnblockCreator: (creatorId: string) => void;
   onOpenLegalTab?: (tab: 'privacy' | 'terms' | 'guidelines') => void;
   onDeleteVideo?: (post: PostItem) => void;
+  onPostCreated?: (post: PostItem) => Promise<void> | void;
+  onGoLive?: () => void;
   onInstallApp?: () => void;
   isAppInstalled?: boolean;
   onLogout: () => void;
+}
+
+const STUDIO_CATEGORY_MAP: Record<string, PostItem['category']> = {
+  Quran: 'Quran',
+  Lectures: 'Lecture',
+  Nasheed: 'Nasheed',
+  Kids: 'Community',
+  Hadith: 'Hadith',
+  Bangla: 'Community',
+};
+const STUDIO_CATEGORIES = ['Quran', 'Lectures', 'Nasheed', 'Kids', 'Hadith', 'Bangla'];
+
+function formatStudioSeconds(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+async function readStudioVideoDuration(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const vid = document.createElement('video');
+    vid.preload = 'metadata';
+    vid.onloadedmetadata = () => {
+      const dur = Number.isFinite(vid.duration) ? vid.duration : 0;
+      URL.revokeObjectURL(url);
+      resolve(dur);
+    };
+    vid.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(0);
+    };
+    vid.src = url;
+  });
 }
 
 export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
@@ -67,6 +108,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   onUnblockCreator,
   onOpenLegalTab,
   onDeleteVideo,
+  onPostCreated,
+  onGoLive,
   onInstallApp,
   isAppInstalled = false,
   onLogout,
@@ -111,7 +154,26 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [safetyReportText, setSafetyReportText] = useState('');
   const [safetyReportSent, setSafetyReportSent] = useState(false);
 
+  // Studio Upload / Create Video state
+  const [uploadKind, setUploadKind] = useState<'video' | 'short'>('video');
+  const [studioTitle, setStudioTitle] = useState('');
+  const [studioHashtags, setStudioHashtags] = useState('#Peaceverse24 #Halal');
+  const [studioCategory, setStudioCategory] = useState('Lectures');
+  const [studioVideoFile, setStudioVideoFile] = useState<File | null>(null);
+  const [studioVideoPreview, setStudioVideoPreview] = useState('');
+  const [studioVideoDuration, setStudioVideoDuration] = useState(0);
+  const [studioThumbFile, setStudioThumbFile] = useState<File | null>(null);
+  const [studioThumbPreview, setStudioThumbPreview] = useState('');
+  const [studioStockThumbUrl, setStudioStockThumbUrl] = useState('');
+  const [studioStockThumbAuthor, setStudioStockThumbAuthor] = useState('');
+  const [showStockLibrary, setShowStockLibrary] = useState(false);
+  const [studioUploading, setStudioUploading] = useState(false);
+  const [studioProgress, setStudioProgress] = useState(0);
+  const [studioUploadErr, setStudioUploadErr] = useState<string | null>(null);
+  const [studioUploadOk, setStudioUploadOk] = useState<string | null>(null);
+
   const isVerified = userProfile.nidVerification?.status === 'verified';
+  const hasChannel = isAuthenticated && Boolean(userProfile.isCreator);
   const totalViews = myPosts.reduce((sum, p) => sum + (p.viewsCount || 1), 0);
 
   React.useEffect(() => {
@@ -224,7 +286,157 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     }
   };
 
+  const handleStudioVideoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setStudioUploadErr(null);
+    setStudioUploadOk(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      setStudioUploadErr('Please select a valid MP4, MOV, or WebM video file.');
+      return;
+    }
+    const dur = await readStudioVideoDuration(file);
+    if (uploadKind === 'short' && dur > 0 && dur < 15) {
+      setStudioUploadErr(`Peace Shorts must be 15s - 3m (detected ${Math.round(dur)}s).`);
+      return;
+    }
+    if (uploadKind === 'short' && dur > 180) {
+      setUploadKind('video');
+      setStudioUploadOk(
+        `Video duration is ${formatStudioSeconds(dur)} (over 3 minutes) — switched to Long Video.`
+      );
+    }
+    if (studioVideoPreview && studioVideoPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(studioVideoPreview);
+    }
+    setStudioVideoFile(file);
+    setStudioVideoDuration(dur);
+    setStudioVideoPreview(URL.createObjectURL(file));
+    if (!studioTitle.trim()) {
+      setStudioTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 90));
+    }
+  };
+
+  const handleStudioThumbPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    if (studioThumbPreview && studioThumbPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(studioThumbPreview);
+    }
+    setStudioThumbFile(file);
+    setStudioStockThumbUrl('');
+    setStudioStockThumbAuthor('');
+    setStudioThumbPreview(URL.createObjectURL(file));
+  };
+
+  const handleStudioPublish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStudioUploadErr(null);
+    setStudioUploadOk(null);
+
+    if (!hasChannel) {
+      if (!isAuthenticated) onOpenAuth?.();
+      else onOpenCreateChannel?.();
+      return;
+    }
+    if (!studioVideoFile) {
+      setStudioUploadErr('Please select a video file to upload.');
+      return;
+    }
+    const cleanTitle = sanitizeInput(studioTitle.trim(), 140);
+    if (!cleanTitle) {
+      setStudioUploadErr('Please enter a video title.');
+      return;
+    }
+
+    setStudioUploading(true);
+    setStudioProgress(6);
+    try {
+      const uploadedVideoUrl = await uploadMediaFile(studioVideoFile, {
+        mimeType: studioVideoFile.type || 'video/mp4',
+        fileName: cleanTitle,
+        onProgress: (pct: number) =>
+          setStudioProgress(Math.min(90, Math.max(6, Math.round(pct * 0.9)))),
+      });
+
+      let uploadedThumbUrl: string | undefined = studioStockThumbUrl || undefined;
+      if (studioThumbFile) {
+        uploadedThumbUrl = await uploadMediaFile(studioThumbFile, {
+          mimeType: studioThumbFile.type || 'image/jpeg',
+          fileName: `${cleanTitle}-thumb`,
+        });
+      }
+
+      setStudioProgress(96);
+      const tags = studioHashtags
+        .split(/[\s,]+/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((t) => (t.startsWith('#') ? t : `#${t}`))
+        .slice(0, 8);
+
+      const finalIsShort = uploadKind === 'short' && !(studioVideoDuration > 180);
+      const newPost: PostItem = {
+        id: `pv-vid-${Date.now()}`,
+        authorId: userProfile.id,
+        author: {
+          name: userProfile.name,
+          avatar: userProfile.avatar,
+          verified: userProfile.verified ?? true,
+          subtitle: `${studioCategory} · Peaceverse24`,
+        },
+        timeAgo: 'Just now',
+        isPublic: true,
+        privacy: 'public',
+        status: 'approved',
+        contentBangla: cleanTitle,
+        mediaType: 'video',
+        mediaUrl: uploadedVideoUrl,
+        thumbnailUrl: uploadedThumbUrl,
+        duration:
+          studioVideoDuration > 0
+            ? formatStudioSeconds(studioVideoDuration)
+            : finalIsShort
+            ? '0:45'
+            : '03:30',
+        durationSeconds:
+          studioVideoDuration > 0
+            ? Math.round(studioVideoDuration)
+            : finalIsShort
+            ? 45
+            : 210,
+        videoKind: finalIsShort ? 'reel' : 'long',
+        isShort: finalIsShort,
+        category: STUDIO_CATEGORY_MAP[studioCategory] || 'Community',
+        hashtags: tags,
+        viewsCount: 1,
+        channelSubscribers: 120,
+        reactions: { total: 0, likeCount: 0, loveCount: 0, subhanallahCount: 0, mashaallahCount: 0 },
+        comments: [],
+        sharesCount: 0,
+        createdAtMillis: Date.now(),
+      };
+
+      await onPostCreated?.(newPost);
+      setStudioProgress(100);
+      setStudioTitle('');
+      setStudioVideoFile(null);
+      setStudioVideoPreview('');
+      setStudioThumbFile(null);
+      setStudioThumbPreview('');
+      setStudioStockThumbUrl('');
+      setStudioStockThumbAuthor('');
+      setStudioUploadOk('ভিডিও সফলভাবে আপলোড হয়েছে!');
+      setActiveTab('videos');
+    } catch (err: any) {
+      setStudioUploadErr(err?.message || 'Upload failed. Please try again.');
+    } finally {
+      setStudioUploading(false);
+    }
+  };
+
   const resolvedHandle = buildSlugHandle(userProfile.username, userProfile.name);
+  const activeStudioThumbPreview = studioThumbPreview || studioStockThumbUrl;
 
   return (
     <div className="max-w-4xl mx-auto pb-24 px-3 sm:px-5 pt-4 space-y-5">
@@ -299,7 +511,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             <span>Back to Feed</span>
           </button>
           <span className="text-xs font-extrabold text-[#16A34A] uppercase tracking-wider">
-            Your Channel
+            {hasChannel ? 'Creator Studio · Your Channel' : 'Your Channel'}
           </span>
         </div>
 
@@ -340,6 +552,16 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
+            {hasChannel && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('upload')}
+                className="h-10 px-4 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Create Video</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -498,16 +720,21 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
       </div>
 
-      {/* Studio Tabs */}
+      {/* Studio Tabs (Full Creator Studio inside Channel Owner Profile) */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         {(
           [
-            { id: 'videos', label: 'My Videos', icon: Video },
-            { id: 'wallet', label: 'Coins & Beans', icon: Coins },
-            { id: 'nid', label: 'NID 18+ Live', icon: ShieldCheck },
-            { id: 'safety', label: 'Report & Block', icon: Ban },
-            { id: 'settings', label: 'Settings', icon: Settings },
-          ] as const
+            ...(hasChannel
+              ? [
+                  { id: 'upload' as StudioTab, label: 'Upload / Create Video', icon: Upload },
+                  { id: 'videos' as StudioTab, label: 'My Videos', icon: Video },
+                  { id: 'wallet' as StudioTab, label: 'Coins & Beans', icon: Coins },
+                  { id: 'nid' as StudioTab, label: 'NID 18+ Live', icon: ShieldCheck },
+                ]
+              : [{ id: 'videos' as StudioTab, label: 'Creator Studio', icon: Video }]),
+            { id: 'safety' as StudioTab, label: 'Report & Block', icon: Ban },
+            { id: 'settings' as StudioTab, label: 'Settings', icon: Settings },
+          ] as Array<{ id: StudioTab; label: string; icon: React.ComponentType<{ className?: string }> }>
         ).map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -528,6 +755,298 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           );
         })}
       </div>
+
+      {/* TAB 0: Creator Studio > Upload / Create Video (with Right Sidebar Stock Library) */}
+      {activeTab === 'upload' && (
+        hasChannel ? (
+          <div className="flex flex-col lg:flex-row gap-4 items-start">
+            <form
+              onSubmit={handleStudioPublish}
+              className="w-full flex-1 bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-4 shadow-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
+                <div>
+                  <h2 className="text-base font-extrabold text-zinc-950">
+                    Creator Studio · Upload / Create Video
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Publish long videos or Peace Shorts directly from your channel studio
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setUploadKind('video')}
+                    className={`h-8 px-3 rounded-full text-xs font-extrabold cursor-pointer transition-colors ${
+                      uploadKind === 'video'
+                        ? 'bg-[#DC2626] text-white'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                    }`}
+                  >
+                    Video (16:9)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadKind('short')}
+                    className={`h-8 px-3 rounded-full text-xs font-extrabold cursor-pointer transition-colors ${
+                      uploadKind === 'short'
+                        ? 'bg-zinc-950 text-white'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                    }`}
+                  >
+                    Peace Short
+                  </button>
+                  {onGoLive && (
+                    <button
+                      type="button"
+                      onClick={onGoLive}
+                      className="h-8 px-3 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#16A34A] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>Go Live</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {studioUploadErr && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-[#DC2626] text-xs font-bold flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{studioUploadErr}</span>
+                </div>
+              )}
+              {studioUploadOk && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[#16A34A] text-xs font-bold flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{studioUploadOk}</span>
+                </div>
+              )}
+
+              <label className="block border-2 border-dashed border-zinc-300 hover:border-[#16A34A] rounded-2xl p-4 text-center cursor-pointer transition-colors bg-zinc-50">
+                <input
+                  type="file"
+                  accept="video/*"
+                  onChange={handleStudioVideoPick}
+                  disabled={studioUploading}
+                  className="hidden"
+                />
+                {studioVideoFile ? (
+                  <div className="space-y-2">
+                    <video
+                      src={studioVideoPreview}
+                      controls
+                      className="w-full max-h-52 rounded-xl bg-black mx-auto"
+                    />
+                    <p className="text-xs font-bold text-[#16A34A] flex items-center justify-center gap-1">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span className="truncate max-w-[260px]">{studioVideoFile.name}</span>
+                      {studioVideoDuration > 0 && (
+                        <span>({formatStudioSeconds(studioVideoDuration)})</span>
+                      )}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="py-5 space-y-1.5">
+                    <Upload className="w-8 h-8 text-[#DC2626] mx-auto" />
+                    <p className="text-sm font-extrabold text-zinc-900">
+                      Select {uploadKind === 'short' ? 'Peace Short (15s - 3m)' : 'Video File'}
+                    </p>
+                    <p className="text-xs text-zinc-500">MP4, MOV, WebM · 100% Halal Content</p>
+                  </div>
+                )}
+              </label>
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">Video Title</label>
+                <input
+                  type="text"
+                  required
+                  value={studioTitle}
+                  onChange={(e) => setStudioTitle(e.target.value)}
+                  placeholder="Write a clear, peaceful video title..."
+                  maxLength={140}
+                  className="w-full h-11 px-3.5 rounded-xl border border-zinc-200 text-sm text-zinc-950 focus:outline-none focus:border-[#16A34A]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Hashtags</label>
+                  <input
+                    type="text"
+                    value={studioHashtags}
+                    onChange={(e) => setStudioHashtags(e.target.value)}
+                    placeholder="#Quran #Peace #Bangladesh"
+                    className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:border-[#16A34A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Category</label>
+                  <select
+                    value={studioCategory}
+                    onChange={(e) => setStudioCategory(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-900 bg-white focus:outline-none focus:border-[#16A34A]"
+                  >
+                    {STUDIO_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50/70">
+                <label className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleStudioThumbPick}
+                    disabled={studioUploading}
+                    className="hidden"
+                  />
+                  <span className="w-16 aspect-video rounded-lg bg-zinc-200 flex items-center justify-center shrink-0 overflow-hidden border border-zinc-300">
+                    {activeStudioThumbPreview ? (
+                      <img
+                        src={activeStudioThumbPreview}
+                        alt="Video thumbnail"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <ImageIcon className="w-5 h-5 text-zinc-500" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-zinc-900 truncate">
+                      {studioThumbFile
+                        ? studioThumbFile.name
+                        : studioStockThumbUrl
+                        ? `Stock Thumbnail (${studioStockThumbAuthor || 'Pixabay'})`
+                        : 'Upload Custom Thumbnail or Pick from Stock Library'}
+                    </p>
+                    <p className="text-[11px] text-zinc-500">16:9 JPG or PNG recommended</p>
+                  </div>
+                </label>
+                {activeStudioThumbPreview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudioThumbFile(null);
+                      setStudioThumbPreview('');
+                      setStudioStockThumbUrl('');
+                      setStudioStockThumbAuthor('');
+                    }}
+                    className="text-[11px] font-bold text-zinc-500 hover:text-zinc-900 px-2 py-1 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {studioUploading && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-zinc-800">
+                    <span className="flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#DC2626]" />
+                      <span>Publishing from Creator Studio...</span>
+                    </span>
+                    <span>{studioProgress}%</span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-zinc-200 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#DC2626] to-[#16A34A] transition-all duration-300"
+                      style={{ width: `${studioProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={studioUploading}
+                className="w-full h-12 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                {studioUploading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Publishing ({studioProgress}%)...</span>
+                  </>
+                ) : (
+                  <span>Publish Video to Channel</span>
+                )}
+              </button>
+            </form>
+
+            {/* Right Sidebar: Dark Islamic Stock Library Panel Trigger */}
+            <aside className="w-full lg:w-72 shrink-0 rounded-3xl bg-[#07110d] text-zinc-100 border border-emerald-500/25 p-5 space-y-4 shadow-xl">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">Studio Assets</h3>
+                  <p className="text-[11px] text-emerald-300/80">Peaceverse24 Dark Islamic</p>
+                </div>
+              </div>
+
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                Search free Halal backgrounds, mosques, Quran visuals &amp; nature thumbnails for your video creation.
+              </p>
+
+              {studioStockThumbUrl && (
+                <div className="rounded-2xl overflow-hidden border border-emerald-400/40 bg-black/50">
+                  <img
+                    src={studioStockThumbUrl}
+                    alt="Selected Stock Thumbnail"
+                    className="w-full aspect-video object-cover"
+                  />
+                  <div className="px-3 py-1.5 flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-emerald-300">✓ Active Thumbnail</span>
+                    <span className="text-zinc-400 truncate max-w-[110px]">
+                      {studioStockThumbAuthor}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={studioUploading}
+                onClick={() => setShowStockLibrary(true)}
+                className="w-full h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Stock Library</span>
+              </button>
+
+              <div className="pt-2 border-t border-emerald-500/15 text-[11px] text-zinc-400 space-y-1">
+                <p>• Search: islamic background, mosque, quran, nature</p>
+                <p>• Click &quot;Use&quot; to apply directly as thumbnail</p>
+              </div>
+            </aside>
+          </div>
+        ) : (
+          <div className="bg-white border border-zinc-200 rounded-2xl p-8 text-center space-y-3">
+            <Video className="w-9 h-9 text-[#16A34A] mx-auto" />
+            <h3 className="text-base font-extrabold text-zinc-950">
+              চ্যানেল খুললে Creator Studio আনলক হবে
+            </h3>
+            <p className="text-xs text-zinc-600 max-w-md mx-auto">
+              যারা চ্যানেল খুলবেন তাদের চ্যানেলের প্রোফাইলের ভেতরেই Creator Studio ও Stock Library থাকবে।
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (!isAuthenticated) onOpenAuth?.();
+                else onOpenCreateChannel?.();
+              }}
+              className="h-10 px-5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
+            >
+              {isAuthenticated ? 'Create Channel' : 'Sign In & Create Channel'}
+            </button>
+          </div>
+        )
+      )}
 
       {/* TAB 1: My Videos */}
       {activeTab === 'videos' && (
@@ -906,6 +1425,18 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           )}
         </div>
       )}
+
+      <YtStockLibraryPanel
+        isOpen={showStockLibrary}
+        selectedImageUrl={studioStockThumbUrl}
+        onClose={() => setShowStockLibrary(false)}
+        onSelectImage={(img) => {
+          setStudioThumbFile(null);
+          setStudioThumbPreview('');
+          setStudioStockThumbUrl(img.url);
+          setStudioStockThumbAuthor(img.author);
+        }}
+      />
     </div>
   );
 };

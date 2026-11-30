@@ -8,6 +8,7 @@ import {
   BUILD_BUNNY_STREAM_LIBRARY_ID,
   BUILD_BUNNY_STREAM_API_KEY,
   BUILD_BUNNY_STREAM_CDN_HOST,
+  BUILD_PIXABAY_API_KEY,
 } from './build-env';
 import { handleWorkerAdminRoutes } from './adminHub';
 
@@ -78,6 +79,7 @@ interface WorkerEnv {
   RESEND_FROM_EMAIL?: string;
   OTP_SIGNING_SECRET?: string;
   GEMINI_API_KEY?: string;
+  PIXABAY_API_KEY?: string;
   BUNNY_STORAGE_ZONE?: string;
   BUNNY_STORAGE_ZONE_NAME?: string;
   BUNNY_STORAGE_API_KEY?: string;
@@ -1500,6 +1502,69 @@ export default {
           }),
           { status: 200, headers: JSON_HEADERS }
         );
+      }
+
+      if (url.pathname === '/api/pixabay/search' && request.method === 'GET') {
+        const apiKey = (env.PIXABAY_API_KEY || BUILD_PIXABAY_API_KEY || '').trim();
+        if (!apiKey || apiKey.includes('YOUR_')) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              code: 'PIXABAY_NOT_CONFIGURED',
+              error: 'PIXABAY_API_KEY is not configured in environment variables.',
+            }),
+            { status: 503, headers: JSON_HEADERS }
+          );
+        }
+
+        const rawQ = url.searchParams.get('q') || '';
+        const query = rawQ.replace(/[<>]/g, '').trim().slice(0, 100) || 'islamic background';
+        const upstreamUrl = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&image_type=photo&per_page=20&safesearch=true`;
+
+        try {
+          const upstreamRes = await fetch(upstreamUrl, {
+            headers: { Accept: 'application/json' },
+          });
+          if (!upstreamRes.ok) {
+            const errText = await upstreamRes.text().catch(() => '');
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: errText || `Pixabay API error (${upstreamRes.status})`,
+              }),
+              { status: upstreamRes.status >= 500 ? 502 : upstreamRes.status, headers: JSON_HEADERS }
+            );
+          }
+
+          const data: any = await upstreamRes.json();
+          const hits = Array.isArray(data?.hits)
+            ? data.hits.slice(0, 20).map((item: any) => ({
+                id: item.id,
+                tags: typeof item.tags === 'string' ? item.tags : '',
+                previewURL: item.previewURL || item.webformatURL || '',
+                webformatURL: item.webformatURL || item.previewURL || '',
+                largeImageURL: item.largeImageURL || item.webformatURL || '',
+                user: typeof item.user === 'string' ? item.user : 'Pixabay Creator',
+                imageWidth: Number(item.imageWidth) || 1280,
+                imageHeight: Number(item.imageHeight) || 720,
+              }))
+            : [];
+
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              query,
+              totalHits: Number(data?.totalHits) || hits.length,
+              hits,
+            }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        } catch (err: any) {
+          return new Response(
+            JSON.stringify({ ok: false, error: err?.message || 'Failed to fetch Stock Library images.' }),
+            { status: 500, headers: JSON_HEADERS }
+          );
+        }
       }
 
       if (url.pathname === '/api/zego/token' && request.method === 'POST') {
