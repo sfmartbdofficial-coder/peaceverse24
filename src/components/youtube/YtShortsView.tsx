@@ -14,6 +14,7 @@ import {
   Pause,
   Flag,
   Film,
+  Music,
 } from 'lucide-react';
 import { PostItem, UserProfile } from '../../types';
 import {
@@ -130,9 +131,12 @@ const ShortSlide: React.FC<{
   onOpenGift,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const bgAudioRef = useRef<HTMLAudioElement | null>(null);
   const resolvedMedia = useResolvedMediaUrl(post.mediaUrl);
   const resolvedThumb = useResolvedMediaUrl(post.thumbnailUrl);
   const isBunny = isBunnyEmbedUrl(resolvedMedia || post.mediaUrl || '');
+  const bgAudioUrl = post.backgroundMusic?.audioUrl;
+  const bgVolume = Math.max(0, Math.min(1, (post.backgroundMusic?.volume ?? 70) / 100));
   const hasRealVideo =
     !isBunny &&
     post.mediaType === 'video' &&
@@ -157,6 +161,7 @@ const ShortSlide: React.FC<{
   // Autoplay cleanly when slide becomes active (with muted fallback if browser blocks unmuted autoplay)
   useEffect(() => {
     const vid = videoRef.current;
+    const audio = bgAudioRef.current;
     if (isActive) {
       setIsPlaying(true);
       setElapsedSec(0);
@@ -167,13 +172,21 @@ const ShortSlide: React.FC<{
           vid.play().catch(() => {});
         });
       }
+      if (audio && bgAudioUrl) {
+        audio.volume = bgVolume;
+        audio.currentTime = 0;
+        audio.play().catch(() => {});
+      }
     } else {
       setIsPlaying(false);
       if (vid) {
         vid.pause();
       }
+      if (audio) {
+        audio.pause();
+      }
     }
-  }, [isActive, hasRealVideo, videoFailed]);
+  }, [isActive, hasRealVideo, videoFailed, bgAudioUrl, bgVolume]);
 
   // Smooth playback clock for showcase visuals (or when video element has no native clock ticks)
   useEffect(() => {
@@ -205,6 +218,15 @@ const ShortSlide: React.FC<{
         });
       } else {
         vid.pause();
+      }
+    }
+    const audio = bgAudioRef.current;
+    if (audio && bgAudioUrl) {
+      if (nextPlaying) {
+        audio.volume = bgVolume;
+        audio.play().catch(() => {});
+      } else {
+        audio.pause();
       }
     }
   };
@@ -282,6 +304,10 @@ const ShortSlide: React.FC<{
                 isActive && isPlaying ? 'animate-short-kenburns' : ''
               }`}
             />
+          )}
+
+          {bgAudioUrl && (
+            <audio ref={bgAudioRef} src={bgAudioUrl} loop playsInline />
           )}
 
           {/* Subtle Top & Bottom Gradient Scrims (keeps video bright, text legible) */}
@@ -436,6 +462,15 @@ const ShortSlide: React.FC<{
           <p className="text-[14px] font-semibold leading-snug truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
             {post.contentBangla || 'রাসূল ﷺ-এর দাওয়াত সর্বপ্রথম কে গ্রহণ করেছিলেন'}
           </p>
+
+          {(post.backgroundMusic?.title || post.musicTitle) && (
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-200 truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
+              <Music className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="truncate">
+                {post.backgroundMusic?.title || post.musicTitle} · Copyright Safe - Jamendo Music
+              </span>
+            </div>
+          )}
 
           {/* Line 3: Hashtags + Duration Timer (e.g. 0:45 / 3:00) */}
           <div className="flex items-center justify-between gap-2">

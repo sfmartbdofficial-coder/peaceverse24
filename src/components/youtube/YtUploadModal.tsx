@@ -11,11 +11,17 @@ import {
   AlertCircle,
   ArrowLeft,
   Sparkles,
+  Music,
+  Play,
+  Pause,
+  Volume2,
+  ShieldCheck,
 } from 'lucide-react';
-import { PostItem, UserProfile } from '../../types';
+import { BackgroundMusicTrack, PostItem, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
 import { sanitizeInput } from '../../utils/security';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
+import { YtJamendoMusicModal } from './YtJamendoMusicModal';
 
 interface YtUploadModalProps {
   isOpen: boolean;
@@ -75,6 +81,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
   const [hashtagsText, setHashtagsText] = useState('#Peaceverse24 #Halal');
   const [category, setCategory] = useState('Lectures');
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [mediaKind, setMediaKind] = useState<'video' | 'image'>('video');
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string>('');
   const [videoDurationSec, setVideoDurationSec] = useState<number>(0);
   const [thumbFile, setThumbFile] = useState<File | null>(null);
@@ -82,18 +89,42 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
   const [stockThumbUrl, setStockThumbUrl] = useState<string>('');
   const [stockThumbMeta, setStockThumbMeta] = useState<{ author: string; tags: string } | null>(null);
   const [showStockLibrary, setShowStockLibrary] = useState(false);
+  const [showMusicPicker, setShowMusicPicker] = useState(false);
+  const [selectedMusic, setSelectedMusic] = useState<BackgroundMusicTrack | null>(null);
+  const [musicVolume, setMusicVolume] = useState<number>(70);
+  const [isMusicPreviewPlaying, setIsMusicPreviewPlaying] = useState(false);
+  const musicAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const stopMusicPreview = React.useCallback(() => {
+    if (musicAudioRef.current) {
+      musicAudioRef.current.pause();
+      musicAudioRef.current.currentTime = 0;
+    }
+    setIsMusicPreviewPlaying(false);
+  }, []);
 
   React.useEffect(() => {
     if (isOpen) {
       setStep(initialMode);
       setErrorMsg(null);
       setInfoMsg(null);
+    } else {
+      stopMusicPreview();
     }
-  }, [isOpen, initialMode]);
+    return () => {
+      stopMusicPreview();
+    };
+  }, [isOpen, initialMode, stopMusicPreview]);
+
+  React.useEffect(() => {
+    if (musicAudioRef.current) {
+      musicAudioRef.current.volume = Math.max(0, Math.min(1, musicVolume / 100));
+    }
+  }, [musicVolume]);
 
   if (!isOpen) return null;
 
@@ -104,10 +135,26 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
     setInfoMsg(null);
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('video/')) {
-      setErrorMsg('Please select a valid MP4, MOV, or WebM video file.');
+
+    const isImage = file.type.startsWith('image/');
+    const isVideo = file.type.startsWith('video/');
+    if (!isImage && !isVideo) {
+      setErrorMsg('Please select a valid Video (MP4, MOV, WebM) or Photo (JPG, PNG, WebP).');
       return;
     }
+
+    if (isImage) {
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      setMediaKind('image');
+      setVideoFile(file);
+      setVideoDurationSec(0);
+      setVideoPreviewUrl(URL.createObjectURL(file));
+      if (!title.trim()) {
+        setTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 90));
+      }
+      return;
+    }
+
     const dur = await readVideoDuration(file);
     if (isShortMode && dur > 0 && dur < 15) {
       setErrorMsg(
@@ -122,6 +169,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
       );
     }
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    setMediaKind('video');
     setVideoFile(file);
     setVideoDurationSec(dur);
     setVideoPreviewUrl(URL.createObjectURL(file));
@@ -142,17 +190,31 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
     setThumbPreviewUrl(URL.createObjectURL(file));
   };
 
+  const handleToggleMusicPreview = () => {
+    if (!selectedMusic?.audioUrl || !musicAudioRef.current) return;
+    if (isMusicPreviewPlaying) {
+      musicAudioRef.current.pause();
+      setIsMusicPreviewPlaying(false);
+    } else {
+      musicAudioRef.current.volume = Math.max(0, Math.min(1, musicVolume / 100));
+      musicAudioRef.current
+        .play()
+        .then(() => setIsMusicPreviewPlaying(true))
+        .catch(() => setIsMusicPreviewPlaying(false));
+    }
+  };
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
     if (!videoFile) {
-      setErrorMsg('Please select a video to upload.');
+      setErrorMsg('Please select a video or photo to upload.');
       return;
     }
     const cleanTitle = sanitizeInput(title.trim(), 140);
     if (!cleanTitle) {
-      setErrorMsg('Please enter a video title.');
+      setErrorMsg('Please enter a title.');
       return;
     }
 
@@ -182,7 +244,11 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         .map((t) => (t.startsWith('#') ? t : `#${t}`))
         .slice(0, 8);
 
-      const finalIsShort = isShortMode && !(videoDurationSec > 180);
+      const finalIsShort =
+        mediaKind === 'video' ? isShortMode && !(videoDurationSec > 180) : isShortMode;
+      const attachedMusic: BackgroundMusicTrack | undefined = selectedMusic
+        ? { ...selectedMusic, volume: musicVolume, copyrightSafe: true, source: 'Jamendo Music' }
+        : undefined;
 
       const newPost: PostItem = {
         id: `pv-vid-${Date.now()}`,
@@ -198,22 +264,28 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         privacy: 'public',
         status: 'approved',
         contentBangla: cleanTitle,
-        mediaType: 'video',
+        mediaType: mediaKind,
         mediaUrl: uploadedVideoUrl,
-        thumbnailUrl: uploadedThumbUrl,
+        thumbnailUrl: uploadedThumbUrl || (mediaKind === 'image' ? uploadedVideoUrl : undefined),
+        musicTitle: attachedMusic?.title,
+        backgroundMusic: attachedMusic,
         duration:
-          videoDurationSec > 0
+          mediaKind === 'image'
+            ? attachedMusic?.duration || '0:30'
+            : videoDurationSec > 0
             ? formatSeconds(videoDurationSec)
             : finalIsShort
             ? '0:45'
             : '03:30',
         durationSeconds:
-          videoDurationSec > 0
+          mediaKind === 'image'
+            ? attachedMusic?.durationSeconds || 30
+            : videoDurationSec > 0
             ? Math.round(videoDurationSec)
             : finalIsShort
             ? 45
             : 210,
-        videoKind: finalIsShort ? 'reel' : 'long',
+        videoKind: finalIsShort ? 'reel' : mediaKind === 'video' ? 'long' : undefined,
         isShort: finalIsShort,
         category: CATEGORY_MAP[category] || 'Community',
         hashtags: tags,
@@ -227,12 +299,17 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
 
       await onPostCreated(newPost);
       setProgress(100);
+      stopMusicPreview();
       setTitle('');
       setVideoFile(null);
+      setMediaKind('video');
+      setVideoPreviewUrl('');
       setThumbFile(null);
       setStockThumbUrl('');
       setStockThumbMeta(null);
       setThumbPreviewUrl('');
+      setSelectedMusic(null);
+      setMusicVolume(70);
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Upload failed. Please check your connection and try again.');
@@ -355,38 +432,145 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                   </div>
                 )}
 
-                {/* Video Picker */}
+                {/* Video or Photo Picker */}
                 <label className="block border-2 border-dashed border-zinc-300 hover:border-[#16A34A] rounded-2xl p-4 text-center cursor-pointer transition-colors bg-zinc-50">
                   <input
                     type="file"
-                    accept="video/*"
+                    accept="video/*,image/*"
                     onChange={handleVideoPick}
                     disabled={uploading}
                     className="hidden"
                   />
                   {videoFile ? (
                     <div className="space-y-2">
-                      <video
-                        src={videoPreviewUrl}
-                        controls
-                        className="w-full max-h-44 rounded-xl bg-black mx-auto"
-                      />
+                      {mediaKind === 'image' ? (
+                        <img
+                          src={videoPreviewUrl}
+                          alt="Selected photo preview"
+                          className="w-full max-h-48 rounded-xl object-contain bg-zinc-950 mx-auto"
+                        />
+                      ) : (
+                        <video
+                          src={videoPreviewUrl}
+                          controls
+                          className="w-full max-h-44 rounded-xl bg-black mx-auto"
+                        />
+                      )}
                       <p className="text-xs font-bold text-[#16A34A] flex items-center justify-center gap-1">
                         <CheckCircle2 className="w-4 h-4" />
                         <span className="truncate max-w-[260px]">{videoFile.name}</span>
-                        {videoDurationSec > 0 && <span>({formatSeconds(videoDurationSec)})</span>}
+                        {mediaKind === 'video' && videoDurationSec > 0 && (
+                          <span>({formatSeconds(videoDurationSec)})</span>
+                        )}
                       </p>
                     </div>
                   ) : (
                     <div className="py-4 space-y-1.5">
                       <Upload className="w-7 h-7 text-[#DC2626] mx-auto" />
                       <p className="text-sm font-extrabold text-zinc-900">
-                        Choose {isShortMode ? 'Short Video (15s - 3m)' : 'Video File'}
+                        Choose {isShortMode ? 'Short Video (15s - 3m) or Photo' : 'Video or Photo'}
                       </p>
-                      <p className="text-xs text-zinc-500">MP4, MOV, WebM · Halal &amp; Peaceful only</p>
+                      <p className="text-xs text-zinc-500">
+                        MP4, MOV, WebM or JPG, PNG · Halal &amp; Peaceful only
+                      </p>
                     </div>
                   )}
                 </label>
+
+                {/* Add Music Button & Attached Track Controls */}
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => setShowMusicPicker(true)}
+                    className="w-full h-11 px-4 rounded-xl bg-[#07110d] hover:bg-[#0d1f18] border border-emerald-500/35 text-white text-xs font-extrabold flex items-center justify-between gap-2 shadow-xs cursor-pointer transition-colors disabled:opacity-60"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Music className="w-4 h-4 text-emerald-400" />
+                      <span>Add Music</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{selectedMusic ? 'Change Track' : 'Jamendo Music'}</span>
+                    </span>
+                  </button>
+
+                  {selectedMusic && (
+                    <div className="p-3.5 rounded-2xl bg-[#07110d] text-zinc-100 border border-emerald-500/30 space-y-2.5">
+                      <audio
+                        ref={musicAudioRef}
+                        src={selectedMusic.audioUrl}
+                        loop
+                        onEnded={() => setIsMusicPreviewPlaying(false)}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={handleToggleMusicPreview}
+                            aria-label={isMusicPreviewPlaying ? 'Pause background music' : 'Play background music'}
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
+                              isMusicPreviewPlaying
+                                ? 'bg-[#DC2626] text-white'
+                                : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
+                            }`}
+                          >
+                            {isMusicPreviewPlaying ? (
+                              <Pause className="w-3.5 h-3.5 fill-white" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                            )}
+                          </button>
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-white truncate">
+                              {selectedMusic.title}
+                            </p>
+                            <p className="text-[11px] text-zinc-400 truncate">
+                              {selectedMusic.artist || 'Jamendo Artist'} · {selectedMusic.duration}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopMusicPreview();
+                            setSelectedMusic(null);
+                          }}
+                          className="text-[11px] font-bold text-zinc-400 hover:text-white px-2 py-1 cursor-pointer shrink-0"
+                        >
+                          Remove
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-[10px] font-extrabold">
+                          <ShieldCheck className="w-3 h-3" />
+                          <span>Copyright Safe - Jamendo Music</span>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 pt-0.5">
+                        <Volume2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span className="text-[11px] font-bold text-zinc-300 whitespace-nowrap">
+                          Volume
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={musicVolume}
+                          onChange={(e) => setMusicVolume(Number(e.target.value))}
+                          aria-label="Background music volume"
+                          className="flex-1 accent-[#16A34A] cursor-pointer"
+                        />
+                        <span className="text-[11px] font-extrabold text-emerald-300 tabular-nums w-8 text-right">
+                          {musicVolume}%
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* Title */}
                 <div>
@@ -565,6 +749,18 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
           setThumbPreviewUrl('');
           setStockThumbUrl(img.url);
           setStockThumbMeta({ author: img.author, tags: img.tags });
+        }}
+      />
+
+      <YtJamendoMusicModal
+        isOpen={showMusicPicker}
+        selectedTrack={selectedMusic}
+        volume={musicVolume}
+        onVolumeChange={setMusicVolume}
+        onClose={() => setShowMusicPicker(false)}
+        onSelectTrack={(track) => {
+          stopMusicPreview();
+          setSelectedMusic({ ...track, volume: musicVolume });
         }}
       />
     </div>

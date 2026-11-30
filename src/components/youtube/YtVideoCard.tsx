@@ -12,6 +12,7 @@ import {
   Flag,
   Ban,
   Trash2,
+  Music,
 } from 'lucide-react';
 import { PostItem } from '../../types';
 import { useResolvedMediaUrl, isBunnyEmbedUrl } from '../../lib/mediaStorage';
@@ -159,6 +160,15 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
             {' · '}
             <span>{post.timeAgo || 'Just now'}</span>
           </p>
+
+          {(post.backgroundMusic?.title || post.musicTitle) && (
+            <p className="text-[11px] font-semibold text-[#16A34A] mt-0.5 flex items-center gap-1 truncate">
+              <Music className="w-3 h-3 shrink-0" />
+              <span className="truncate">
+                {post.backgroundMusic?.title || post.musicTitle} · Copyright Safe - Jamendo Music
+              </span>
+            </p>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0 relative">

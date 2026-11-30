@@ -22,13 +22,17 @@ import {
   Download,
   Image as ImageIcon,
   Radio,
+  Music,
+  Pause,
+  Volume2,
 } from 'lucide-react';
-import { PostItem, UserProfile, NidVerificationData } from '../../types';
+import { BackgroundMusicTrack, PostItem, UserProfile, NidVerificationData } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
 import { submitContentReportToFirestore } from '../../lib/firebase';
 import { useLanguage } from '../../context/LanguageContext';
 import { sanitizeInput } from '../../utils/security';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
+import { YtJamendoMusicModal } from './YtJamendoMusicModal';
 
 export type StudioTab = 'upload' | 'videos' | 'wallet' | 'nid' | 'safety' | 'settings';
 
@@ -160,6 +164,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [studioHashtags, setStudioHashtags] = useState('#Peaceverse24 #Halal');
   const [studioCategory, setStudioCategory] = useState('Lectures');
   const [studioVideoFile, setStudioVideoFile] = useState<File | null>(null);
+  const [studioMediaKind, setStudioMediaKind] = useState<'video' | 'image'>('video');
   const [studioVideoPreview, setStudioVideoPreview] = useState('');
   const [studioVideoDuration, setStudioVideoDuration] = useState(0);
   const [studioThumbFile, setStudioThumbFile] = useState<File | null>(null);
@@ -167,10 +172,38 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [studioStockThumbUrl, setStudioStockThumbUrl] = useState('');
   const [studioStockThumbAuthor, setStudioStockThumbAuthor] = useState('');
   const [showStockLibrary, setShowStockLibrary] = useState(false);
+  const [showMusicPicker, setShowMusicPicker] = useState(false);
+  const [studioMusic, setStudioMusic] = useState<BackgroundMusicTrack | null>(null);
+  const [studioMusicVolume, setStudioMusicVolume] = useState<number>(70);
+  const [studioMusicPlaying, setStudioMusicPlaying] = useState(false);
+  const studioMusicAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const [studioUploading, setStudioUploading] = useState(false);
   const [studioProgress, setStudioProgress] = useState(0);
   const [studioUploadErr, setStudioUploadErr] = useState<string | null>(null);
   const [studioUploadOk, setStudioUploadOk] = useState<string | null>(null);
+
+  const stopStudioMusicPreview = React.useCallback(() => {
+    if (studioMusicAudioRef.current) {
+      studioMusicAudioRef.current.pause();
+      studioMusicAudioRef.current.currentTime = 0;
+    }
+    setStudioMusicPlaying(false);
+  }, []);
+
+  React.useEffect(() => {
+    if (studioMusicAudioRef.current) {
+      studioMusicAudioRef.current.volume = Math.max(0, Math.min(1, studioMusicVolume / 100));
+    }
+  }, [studioMusicVolume]);
+
+  React.useEffect(() => {
+    if (activeTab !== 'upload') {
+      stopStudioMusicPreview();
+    }
+    return () => {
+      stopStudioMusicPreview();
+    };
+  }, [activeTab, stopStudioMusicPreview]);
 
   const isVerified = userProfile.nidVerification?.status === 'verified';
   const hasChannel = isAuthenticated && Boolean(userProfile.isCreator);
@@ -291,10 +324,28 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     setStudioUploadOk(null);
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('video/')) {
-      setStudioUploadErr('Please select a valid MP4, MOV, or WebM video file.');
+
+    const isImage = file.type.startsWith('image/');
+    const isVideo = file.type.startsWith('video/');
+    if (!isImage && !isVideo) {
+      setStudioUploadErr('Please select a valid Video (MP4, MOV, WebM) or Photo (JPG, PNG, WebP).');
       return;
     }
+
+    if (isImage) {
+      if (studioVideoPreview && studioVideoPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(studioVideoPreview);
+      }
+      setStudioMediaKind('image');
+      setStudioVideoFile(file);
+      setStudioVideoDuration(0);
+      setStudioVideoPreview(URL.createObjectURL(file));
+      if (!studioTitle.trim()) {
+        setStudioTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 90));
+      }
+      return;
+    }
+
     const dur = await readStudioVideoDuration(file);
     if (uploadKind === 'short' && dur > 0 && dur < 15) {
       setStudioUploadErr(`Peace Shorts must be 15s - 3m (detected ${Math.round(dur)}s).`);
@@ -309,6 +360,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     if (studioVideoPreview && studioVideoPreview.startsWith('blob:')) {
       URL.revokeObjectURL(studioVideoPreview);
     }
+    setStudioMediaKind('video');
     setStudioVideoFile(file);
     setStudioVideoDuration(dur);
     setStudioVideoPreview(URL.createObjectURL(file));
@@ -329,6 +381,20 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     setStudioThumbPreview(URL.createObjectURL(file));
   };
 
+  const handleToggleStudioMusicPreview = () => {
+    if (!studioMusic?.audioUrl || !studioMusicAudioRef.current) return;
+    if (studioMusicPlaying) {
+      studioMusicAudioRef.current.pause();
+      setStudioMusicPlaying(false);
+    } else {
+      studioMusicAudioRef.current.volume = Math.max(0, Math.min(1, studioMusicVolume / 100));
+      studioMusicAudioRef.current
+        .play()
+        .then(() => setStudioMusicPlaying(true))
+        .catch(() => setStudioMusicPlaying(false));
+    }
+  };
+
   const handleStudioPublish = async (e: React.FormEvent) => {
     e.preventDefault();
     setStudioUploadErr(null);
@@ -340,12 +406,12 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       return;
     }
     if (!studioVideoFile) {
-      setStudioUploadErr('Please select a video file to upload.');
+      setStudioUploadErr('Please select a video or photo file to upload.');
       return;
     }
     const cleanTitle = sanitizeInput(studioTitle.trim(), 140);
     if (!cleanTitle) {
-      setStudioUploadErr('Please enter a video title.');
+      setStudioUploadErr('Please enter a title.');
       return;
     }
 
@@ -375,7 +441,12 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         .map((t) => (t.startsWith('#') ? t : `#${t}`))
         .slice(0, 8);
 
-      const finalIsShort = uploadKind === 'short' && !(studioVideoDuration > 180);
+      const finalIsShort =
+        studioMediaKind === 'video' ? uploadKind === 'short' && !(studioVideoDuration > 180) : uploadKind === 'short';
+      const attachedMusic: BackgroundMusicTrack | undefined = studioMusic
+        ? { ...studioMusic, volume: studioMusicVolume, copyrightSafe: true, source: 'Jamendo Music' }
+        : undefined;
+
       const newPost: PostItem = {
         id: `pv-vid-${Date.now()}`,
         authorId: userProfile.id,
@@ -390,22 +461,28 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         privacy: 'public',
         status: 'approved',
         contentBangla: cleanTitle,
-        mediaType: 'video',
+        mediaType: studioMediaKind,
         mediaUrl: uploadedVideoUrl,
-        thumbnailUrl: uploadedThumbUrl,
+        thumbnailUrl: uploadedThumbUrl || (studioMediaKind === 'image' ? uploadedVideoUrl : undefined),
+        musicTitle: attachedMusic?.title,
+        backgroundMusic: attachedMusic,
         duration:
-          studioVideoDuration > 0
+          studioMediaKind === 'image'
+            ? attachedMusic?.duration || '0:30'
+            : studioVideoDuration > 0
             ? formatStudioSeconds(studioVideoDuration)
             : finalIsShort
             ? '0:45'
             : '03:30',
         durationSeconds:
-          studioVideoDuration > 0
+          studioMediaKind === 'image'
+            ? attachedMusic?.durationSeconds || 30
+            : studioVideoDuration > 0
             ? Math.round(studioVideoDuration)
             : finalIsShort
             ? 45
             : 210,
-        videoKind: finalIsShort ? 'reel' : 'long',
+        videoKind: finalIsShort ? 'reel' : studioMediaKind === 'video' ? 'long' : undefined,
         isShort: finalIsShort,
         category: STUDIO_CATEGORY_MAP[studioCategory] || 'Community',
         hashtags: tags,
@@ -419,14 +496,18 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 
       await onPostCreated?.(newPost);
       setStudioProgress(100);
+      stopStudioMusicPreview();
       setStudioTitle('');
       setStudioVideoFile(null);
+      setStudioMediaKind('video');
       setStudioVideoPreview('');
       setStudioThumbFile(null);
       setStudioThumbPreview('');
       setStudioStockThumbUrl('');
       setStudioStockThumbAuthor('');
-      setStudioUploadOk('ভিডিও সফলভাবে আপলোড হয়েছে!');
+      setStudioMusic(null);
+      setStudioMusicVolume(70);
+      setStudioUploadOk('আপনার ভিডিও/ফটো সফলভাবে আপলোড হয়েছে!');
       setActiveTab('videos');
     } catch (err: any) {
       setStudioUploadErr(err?.message || 'Upload failed. Please try again.');
@@ -825,22 +906,30 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               <label className="block border-2 border-dashed border-zinc-300 hover:border-[#16A34A] rounded-2xl p-4 text-center cursor-pointer transition-colors bg-zinc-50">
                 <input
                   type="file"
-                  accept="video/*"
+                  accept="video/*,image/*"
                   onChange={handleStudioVideoPick}
                   disabled={studioUploading}
                   className="hidden"
                 />
                 {studioVideoFile ? (
                   <div className="space-y-2">
-                    <video
-                      src={studioVideoPreview}
-                      controls
-                      className="w-full max-h-52 rounded-xl bg-black mx-auto"
-                    />
+                    {studioMediaKind === 'image' ? (
+                      <img
+                        src={studioVideoPreview}
+                        alt="Selected photo preview"
+                        className="w-full max-h-52 rounded-xl object-contain bg-zinc-950 mx-auto"
+                      />
+                    ) : (
+                      <video
+                        src={studioVideoPreview}
+                        controls
+                        className="w-full max-h-52 rounded-xl bg-black mx-auto"
+                      />
+                    )}
                     <p className="text-xs font-bold text-[#16A34A] flex items-center justify-center gap-1">
                       <CheckCircle2 className="w-4 h-4" />
                       <span className="truncate max-w-[260px]">{studioVideoFile.name}</span>
-                      {studioVideoDuration > 0 && (
+                      {studioMediaKind === 'video' && studioVideoDuration > 0 && (
                         <span>({formatStudioSeconds(studioVideoDuration)})</span>
                       )}
                     </p>
@@ -849,12 +938,107 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                   <div className="py-5 space-y-1.5">
                     <Upload className="w-8 h-8 text-[#DC2626] mx-auto" />
                     <p className="text-sm font-extrabold text-zinc-900">
-                      Select {uploadKind === 'short' ? 'Peace Short (15s - 3m)' : 'Video File'}
+                      Select {uploadKind === 'short' ? 'Peace Short (15s - 3m) or Photo' : 'Video or Photo File'}
                     </p>
-                    <p className="text-xs text-zinc-500">MP4, MOV, WebM · 100% Halal Content</p>
+                    <p className="text-xs text-zinc-500">MP4, MOV, WebM or JPG, PNG · 100% Halal Content</p>
                   </div>
                 )}
               </label>
+
+              {/* Add Music Button & Attached Track Controls */}
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={studioUploading}
+                  onClick={() => setShowMusicPicker(true)}
+                  className="w-full h-11 px-4 rounded-xl bg-[#07110d] hover:bg-[#0d1f18] border border-emerald-500/35 text-white text-xs font-extrabold flex items-center justify-between gap-2 shadow-xs cursor-pointer transition-colors disabled:opacity-60"
+                >
+                  <span className="flex items-center gap-2">
+                    <Music className="w-4 h-4 text-emerald-400" />
+                    <span>Add Music</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>{studioMusic ? 'Change Track' : 'Jamendo Music'}</span>
+                  </span>
+                </button>
+
+                {studioMusic && (
+                  <div className="p-3.5 rounded-2xl bg-[#07110d] text-zinc-100 border border-emerald-500/30 space-y-2.5">
+                    <audio
+                      ref={studioMusicAudioRef}
+                      src={studioMusic.audioUrl}
+                      loop
+                      onEnded={() => setStudioMusicPlaying(false)}
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={handleToggleStudioMusicPreview}
+                          aria-label={studioMusicPlaying ? 'Pause background music' : 'Play background music'}
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
+                            studioMusicPlaying
+                              ? 'bg-[#DC2626] text-white'
+                              : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
+                          }`}
+                        >
+                          {studioMusicPlaying ? (
+                            <Pause className="w-3.5 h-3.5 fill-white" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                          )}
+                        </button>
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-white truncate">
+                            {studioMusic.title}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {studioMusic.artist || 'Jamendo Artist'} · {studioMusic.duration}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopStudioMusicPreview();
+                          setStudioMusic(null);
+                        }}
+                        className="text-[11px] font-bold text-zinc-400 hover:text-white px-2 py-1 cursor-pointer shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-[10px] font-extrabold">
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>Copyright Safe - Jamendo Music</span>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 pt-0.5">
+                      <Volume2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span className="text-[11px] font-bold text-zinc-300 whitespace-nowrap">
+                        Volume
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={studioMusicVolume}
+                        onChange={(e) => setStudioMusicVolume(Number(e.target.value))}
+                        aria-label="Background music volume"
+                        className="flex-1 accent-[#16A34A] cursor-pointer"
+                      />
+                      <span className="text-[11px] font-extrabold text-emerald-300 tabular-nums w-8 text-right">
+                        {studioMusicVolume}%
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div>
                 <label className="block text-xs font-bold text-zinc-700 mb-1">Video Title</label>
@@ -1435,6 +1619,18 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           setStudioThumbPreview('');
           setStudioStockThumbUrl(img.url);
           setStudioStockThumbAuthor(img.author);
+        }}
+      />
+
+      <YtJamendoMusicModal
+        isOpen={showMusicPicker}
+        selectedTrack={studioMusic}
+        volume={studioMusicVolume}
+        onVolumeChange={setStudioMusicVolume}
+        onClose={() => setShowMusicPicker(false)}
+        onSelectTrack={(track) => {
+          stopStudioMusicPreview();
+          setStudioMusic({ ...track, volume: studioMusicVolume });
         }}
       />
     </div>

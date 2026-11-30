@@ -13,4 +13,4 @@ export const BUILD_PIXABAY_API_KEY = '';
 export const BUILD_LIVEKIT_API_KEY = '';
 export const BUILD_LIVEKIT_API_SECRET = '';
 export const BUILD_LIVEKIT_URL = '';
-
+export const BUILD_JAMENDO_CLIENT_ID = '';

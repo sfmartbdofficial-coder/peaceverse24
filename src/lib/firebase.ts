@@ -358,6 +358,7 @@ function mapFirestoreDocToPostItem(id: string, data: Record<string, any>): PostI
     goldenGiftsCount: data.goldenGiftsCount,
     goldenGiftsAmount: data.goldenGiftsAmount,
     musicTitle: data.musicTitle,
+    backgroundMusic: data.backgroundMusic || undefined,
     thumbnailUrl: data.thumbnailUrl,
     viewsCount: typeof data.viewsCount === 'number' ? data.viewsCount : undefined,
     hashtags: Array.isArray(data.hashtags) ? data.hashtags : undefined,

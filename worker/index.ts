@@ -12,6 +12,7 @@ import {
   BUILD_LIVEKIT_API_KEY,
   BUILD_LIVEKIT_API_SECRET,
   BUILD_LIVEKIT_URL,
+  BUILD_JAMENDO_CLIENT_ID,
 } from './build-env';
 import { handleWorkerAdminRoutes } from './adminHub';
 
@@ -83,6 +84,7 @@ interface WorkerEnv {
   OTP_SIGNING_SECRET?: string;
   GEMINI_API_KEY?: string;
   PIXABAY_API_KEY?: string;
+  VITE_PIXABAY_API_KEY?: string;
   BUNNY_STORAGE_ZONE?: string;
   BUNNY_STORAGE_ZONE_NAME?: string;
   BUNNY_STORAGE_API_KEY?: string;
@@ -108,6 +110,8 @@ interface WorkerEnv {
   LIVEKIT_WS_URL?: string;
   VITE_LIVEKIT_API_KEY?: string;
   VITE_LIVEKIT_URL?: string;
+  JAMENDO_CLIENT_ID?: string;
+  VITE_JAMENDO_CLIENT_ID?: string;
 }
 
 const JSON_HEADERS: Record<string, string> = {
@@ -1576,7 +1580,7 @@ export default {
       }
 
       if (url.pathname === '/api/pixabay/search' && request.method === 'GET') {
-        const apiKey = (env.PIXABAY_API_KEY || BUILD_PIXABAY_API_KEY || '').trim();
+        const apiKey = (env.VITE_PIXABAY_API_KEY || env.PIXABAY_API_KEY || BUILD_PIXABAY_API_KEY || '').trim();
         if (!apiKey || apiKey.includes('YOUR_')) {
           return new Response(
             JSON.stringify({
@@ -1633,6 +1637,184 @@ export default {
         } catch (err: any) {
           return new Response(
             JSON.stringify({ ok: false, error: err?.message || 'Failed to fetch Stock Library images.' }),
+            { status: 500, headers: JSON_HEADERS }
+          );
+        }
+      }
+
+      if (url.pathname === '/api/jamendo/music' && request.method === 'GET') {
+        const clientId = (
+          env.JAMENDO_CLIENT_ID ||
+          env.VITE_JAMENDO_CLIENT_ID ||
+          BUILD_JAMENDO_CLIENT_ID ||
+          ''
+        ).trim();
+        if (!clientId || clientId.includes('YOUR_')) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              code: 'JAMENDO_NOT_CONFIGURED',
+              error: 'JAMENDO_CLIENT_ID is not configured in environment variables.',
+            }),
+            { status: 503, headers: JSON_HEADERS }
+          );
+        }
+
+        const islamicFilterRegex =
+          /\b(islam|islamic|nasheed|naat|hamd|quran|waz|ramadan|eid|dua|arabic|oriental|mosque|madina|makkah|sufi|spiritual|meditation|hijaz|taqwa|halal)\b/i;
+
+        const categoryFuzzyTags: Record<string, string> = {
+          Islamic: 'arabic spiritual world meditation',
+          Nasheed: 'vocal arabic spiritual acapella',
+          Sad: 'sad melancholic emotional',
+          Happy: 'happy upbeat cheerful',
+          Pop: 'pop',
+          'Hip-Hop': 'hiphop rap',
+          Electronic: 'electronic edm synth',
+          Cinematic: 'cinematic soundtrack orchestral epic',
+          Motivational: 'motivational inspirational uplifting',
+          'Waz Background': 'ambient calm meditation soft',
+          Kids: 'kids children playful',
+        };
+
+        const rawQ = (url.searchParams.get('q') || '').replace(/[<>]/g, '').trim().slice(0, 100);
+        const rawCat = (url.searchParams.get('category') || '').replace(/[<>]/g, '').trim().slice(0, 50) || 'All';
+        const islamicOnly =
+          url.searchParams.get('islamicOnly') === '1' ||
+          url.searchParams.get('islamicOnly') === 'true';
+        const rawOffset = Number(url.searchParams.get('offset'));
+        const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(1000, Math.floor(rawOffset)) : 0;
+        const rawLimit = Number(url.searchParams.get('limit'));
+        const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(60, Math.floor(rawLimit)) : 50;
+
+        const buildJamendoUrl = (opts: { useFuzzyTags: boolean; searchAsFuzzyTag?: boolean }) => {
+          const params = new URLSearchParams({
+            client_id: clientId,
+            format: 'json',
+            limit: String(limit),
+            offset: String(offset),
+            audioformat: 'mp32',
+            include: 'musicinfo',
+            order: rawQ ? 'relevance' : 'popularity_total',
+          });
+          if (rawQ) {
+            if (opts.searchAsFuzzyTag) {
+              params.set('fuzzytags', rawQ.toLowerCase().replace(/[,]+/g, ' ').trim());
+            } else {
+              params.set('search', rawQ);
+            }
+          }
+          if (opts.useFuzzyTags && !opts.searchAsFuzzyTag) {
+            if (islamicOnly) {
+              params.set('fuzzytags', 'arabic spiritual meditation calm world');
+            } else if (rawCat !== 'All' && categoryFuzzyTags[rawCat]) {
+              params.set('fuzzytags', categoryFuzzyTags[rawCat]);
+            }
+          }
+          if (rawCat === 'Waz Background' && !opts.searchAsFuzzyTag) {
+            params.set('vocalinstrumental', 'instrumental');
+          }
+          return `https://api.jamendo.com/v3.0/tracks/?${params.toString()}`;
+        };
+
+        try {
+          const upstream = await fetch(buildJamendoUrl({ useFuzzyTags: true }), {
+            headers: { Accept: 'application/json' },
+          });
+          if (!upstream.ok) {
+            const errText = await upstream.text().catch(() => '');
+            return new Response(
+              JSON.stringify({ ok: false, error: errText || `Jamendo API error (${upstream.status})` }),
+              { status: upstream.status >= 500 ? 502 : upstream.status, headers: JSON_HEADERS }
+            );
+          }
+
+          const data: any = await upstream.json().catch(() => null);
+          if (data?.headers?.status === 'failed') {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: data?.headers?.error_message || 'Jamendo API request failed. Check JAMENDO_CLIENT_ID.',
+              }),
+              { status: 400, headers: JSON_HEADERS }
+            );
+          }
+
+          let results = Array.isArray(data?.results) ? data.results : [];
+          if (results.length === 0 && rawQ && (islamicOnly || rawCat !== 'All')) {
+            const retryRes = await fetch(buildJamendoUrl({ useFuzzyTags: false }), {
+              headers: { Accept: 'application/json' },
+            }).catch(() => null);
+            if (retryRes && retryRes.ok) {
+              const retryData: any = await retryRes.json().catch(() => null);
+              if (Array.isArray(retryData?.results)) {
+                results = retryData.results;
+              }
+            }
+          }
+
+          if (results.length === 0 && rawQ && offset === 0) {
+            const tagRes = await fetch(buildJamendoUrl({ useFuzzyTags: false, searchAsFuzzyTag: true }), {
+              headers: { Accept: 'application/json' },
+            }).catch(() => null);
+            if (tagRes && tagRes.ok) {
+              const tagData: any = await tagRes.json().catch(() => null);
+              if (Array.isArray(tagData?.results)) {
+                results = tagData.results;
+              }
+            }
+          }
+
+          const rawCount = results.length;
+          const tracks = results
+            .filter((item: any) => item && typeof item === 'object' && Boolean(item.audio))
+            .slice(0, 60)
+            .map((item: any) => {
+              const durNum = Number(item.duration);
+              const durationSeconds = Number.isFinite(durNum) && durNum > 0 ? Math.round(durNum) : 120;
+              const m = Math.floor(durationSeconds / 60);
+              const rem = durationSeconds % 60;
+              const duration = `${m}:${rem < 10 ? '0' : ''}${rem}`;
+              const genres = Array.isArray(item.musicinfo?.tags?.genres) ? item.musicinfo.tags.genres : [];
+              const vartags = Array.isArray(item.musicinfo?.tags?.vartags) ? item.musicinfo.tags.vartags : [];
+              const tagStr = [...genres, ...vartags].join(', ');
+              const title = String(item.name || 'Jamendo Track').replace(/[<>]/g, '').slice(0, 120);
+              const artist = String(item.artist_name || 'Jamendo Artist').replace(/[<>]/g, '').slice(0, 80);
+              return {
+                id: String(item.id),
+                title,
+                artist,
+                category: (rawCat !== 'All' ? rawCat : genres[0] || 'Music').replace(/[<>]/g, '').slice(0, 40),
+                tags: tagStr.replace(/[<>]/g, '').slice(0, 120),
+                duration,
+                durationSeconds,
+                audioUrl: String(item.audio),
+                imageUrl: item.album_image || item.image || undefined,
+                licenseUrl: item.license_ccurl || undefined,
+                isIslamic: islamicFilterRegex.test(`${title} ${artist} ${tagStr}`),
+                copyrightSafe: true as const,
+                source: 'Jamendo Music' as const,
+              };
+            });
+
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              query: rawQ,
+              category: rawCat,
+              islamicOnly,
+              offset,
+              nextOffset: offset + rawCount,
+              hasMore: rawCount >= limit,
+              copyrightSafe: true,
+              source: 'Jamendo Music',
+              tracks,
+            }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        } catch (err: any) {
+          return new Response(
+            JSON.stringify({ ok: false, error: err?.message || 'Failed to fetch Jamendo Music.' }),
             { status: 500, headers: JSON_HEADERS }
           );
         }

@@ -27,6 +27,9 @@ import {
   UserPlus,
   TrendingUp,
   Megaphone,
+  Play,
+  Pause,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   submitRealtimeAppeal,
@@ -135,6 +138,44 @@ export const FbPostCard: React.FC<FbPostCardProps> = ({
   const [hidden, setHidden] = useState(false);
   const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
+  const bgAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [isBgMusicPlaying, setIsBgMusicPlaying] = useState(false);
+
+  React.useEffect(() => {
+    return () => {
+      if (bgAudioRef.current) {
+        bgAudioRef.current.pause();
+        bgAudioRef.current.src = '';
+        bgAudioRef.current = null;
+      }
+    };
+  }, []);
+
+  const togglePostBackgroundMusic = () => {
+    const audioUrl = post.backgroundMusic?.audioUrl;
+    if (!audioUrl) return;
+    if (isBgMusicPlaying && bgAudioRef.current) {
+      bgAudioRef.current.pause();
+      setIsBgMusicPlaying(false);
+      return;
+    }
+    if (!bgAudioRef.current) {
+      const audio = new Audio(audioUrl);
+      audio.loop = true;
+      audio.volume = Math.max(0, Math.min(1, (post.backgroundMusic?.volume ?? 70) / 100));
+      audio.onended = () => setIsBgMusicPlaying(false);
+      audio.onerror = () => setIsBgMusicPlaying(false);
+      bgAudioRef.current = audio;
+    }
+    bgAudioRef.current.volume = Math.max(
+      0,
+      Math.min(1, (post.backgroundMusic?.volume ?? 70) / 100)
+    );
+    bgAudioRef.current
+      .play()
+      .then(() => setIsBgMusicPlaying(true))
+      .catch(() => setIsBgMusicPlaying(false));
+  };
 
   // Appeal modal state for blocked posts
   const [showAppealModal, setShowAppealModal] = useState(false);
@@ -952,6 +993,43 @@ export const FbPostCard: React.FC<FbPostCardProps> = ({
             onOpenFullscreen={onOpenReel ? () => onOpenReel(post) : undefined}
           />
         )}
+
+      {/* Interactive Jamendo Background Music Bar when audioUrl is attached */}
+      {post.backgroundMusic?.audioUrl && (
+        <div className="mx-3 sm:mx-4 my-2 px-3 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={togglePostBackgroundMusic}
+              aria-label={isBgMusicPlaying ? 'Pause background music' : 'Play background music'}
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                isBgMusicPlaying
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
+              }`}
+            >
+              {isBgMusicPlaying ? (
+                <Pause className="w-3.5 h-3.5 fill-white" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+              )}
+            </button>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-[#050505] truncate">
+                {post.backgroundMusic.title}
+                {post.backgroundMusic.artist ? ` · ${post.backgroundMusic.artist}` : ''}
+              </p>
+              <p className="text-[10px] font-bold text-emerald-700 flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3 shrink-0" />
+                <span>Copyright Safe - Jamendo Music</span>
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-bold text-emerald-800 tabular-nums shrink-0">
+            {post.backgroundMusic.duration || `${post.backgroundMusic.volume ?? 70}%`}
+          </span>
+        </div>
+      )}
 
       {/* 4.9 Facebook-style "See insights" + "Boost post" bar for Page posts */}
       {canShowBoostRow && (

@@ -17,8 +17,9 @@ import {
   Megaphone,
   Sparkles,
   Loader2,
+  Search,
 } from 'lucide-react';
-import { PostItem, UserProfile } from '../../types';
+import { BackgroundMusicTrack, PostItem, UserProfile } from '../../types';
 import { validateMediaUpload, sanitizeInput } from '../../utils/security';
 import {
   ADULT_BLOCK_MESSAGE,
@@ -40,6 +41,7 @@ import {
   VIDEO_TEST_MODE_MIN_SECONDS,
 } from '../../lib/mediaStorage';
 import { FbBoostPostModal } from './FbBoostPostModal';
+import { YtJamendoMusicModal } from '../youtube/YtJamendoMusicModal';
 
 interface FbCreateReelModalProps {
   userProfile: UserProfile;
@@ -111,6 +113,10 @@ export const FbCreateReelModal: React.FC<FbCreateReelModalProps> = ({
   const [caption, setCaption] = useState('');
   const [hashtags, setHashtags] = useState('');
   const [selectedMusic, setSelectedMusic] = useState<string>('');
+  const [attachedBackgroundMusic, setAttachedBackgroundMusic] =
+    useState<BackgroundMusicTrack | null>(null);
+  const [musicVolume, setMusicVolume] = useState<number>(70);
+  const [showJamendoModal, setShowJamendoModal] = useState(false);
   const [showMusicPicker, setShowMusicPicker] = useState(false);
   const [customMusicInput, setCustomMusicInput] = useState('');
   const [selectedDuration, setSelectedDuration] = useState<'0:30' | '0:45' | '1:00' | '1:15'>('0:45');
@@ -391,7 +397,12 @@ export const FbCreateReelModal: React.FC<FbCreateReelModalProps> = ({
         ? Math.round(previewMedia.durationSeconds)
         : undefined,
       videoKind: previewMedia.mediaType === 'video' ? computedKind : 'reel',
-      musicTitle: selectedMusic.trim() ? sanitizeInput(selectedMusic.trim(), 80) : undefined,
+      musicTitle:
+        attachedBackgroundMusic?.title ||
+        (selectedMusic.trim() ? sanitizeInput(selectedMusic.trim(), 80) : undefined),
+      backgroundMusic: attachedBackgroundMusic
+        ? { ...attachedBackgroundMusic, volume: musicVolume }
+        : undefined,
       category: (selectedCategory === 'Quran Tilawat' ? 'Quran' : 'Lecture') as PostItem['category'],
       reactions: {
         total: 0,
@@ -622,30 +633,61 @@ export const FbCreateReelModal: React.FC<FbCreateReelModalProps> = ({
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold text-[#050505]">Music / অডিও</p>
                     <p className="text-[11px] text-[#65676B] truncate">
-                      {selectedMusic || 'কোনো মিউজিক সিলেক্ট করা হয়নি'}
+                      {attachedBackgroundMusic
+                        ? `${attachedBackgroundMusic.title} (${musicVolume}%) · Copyright Safe - Jamendo Music`
+                        : selectedMusic || 'কোনো মিউজিক সিলেক্ট করা হয়নি'}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowMusicPicker((prev) => !prev)}
-                  className="px-3.5 py-2 rounded-xl bg-[#E7F3FF] hover:bg-[#DBEAFE] text-[#0866FF] text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-                >
-                  <Music className="w-3.5 h-3.5" />
-                  <span>{selectedMusic ? 'Change Music' : 'Add Music'}</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowJamendoModal(true)}
+                    className="px-3 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>Search All Music</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMusicPicker((prev) => !prev)}
+                    className="px-3 py-2 rounded-xl bg-[#E7F3FF] hover:bg-[#DBEAFE] text-[#0866FF] text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <Music className="w-3.5 h-3.5" />
+                    <span>{selectedMusic || attachedBackgroundMusic ? 'Quick' : 'List'}</span>
+                  </button>
+                </div>
               </div>
+
+              {attachedBackgroundMusic && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                  <span className="font-bold text-emerald-800 truncate">
+                    {attachedBackgroundMusic.title} · {attachedBackgroundMusic.artist || 'Jamendo'} ({musicVolume}%)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachedBackgroundMusic(null);
+                      setSelectedMusic('');
+                    }}
+                    className="text-rose-600 font-bold cursor-pointer shrink-0"
+                  >
+                    সরান
+                  </button>
+                </div>
+              )}
 
               {showMusicPicker && (
                 <div className="pt-2 border-t border-[#E4E6EB] space-y-2 animate-in fade-in">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {REEL_MUSIC_TRACKS.map((track) => {
-                      const active = selectedMusic === track;
+                      const active = selectedMusic === track && !attachedBackgroundMusic;
                       return (
                         <button
                           key={track}
                           type="button"
                           onClick={() => {
+                            setAttachedBackgroundMusic(null);
                             setSelectedMusic(active ? '' : track);
                             setShowMusicPicker(false);
                           }}
@@ -673,6 +715,7 @@ export const FbCreateReelModal: React.FC<FbCreateReelModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (!customMusicInput.trim()) return;
+                        setAttachedBackgroundMusic(null);
                         setSelectedMusic(customMusicInput.trim());
                         setCustomMusicInput('');
                         setShowMusicPicker(false);
@@ -1075,6 +1118,19 @@ export const FbCreateReelModal: React.FC<FbCreateReelModalProps> = ({
           onBoostConfirmed={handleBoostConfirmedAndPublish}
         />
       )}
+
+      <YtJamendoMusicModal
+        isOpen={showJamendoModal}
+        selectedTrack={attachedBackgroundMusic}
+        volume={musicVolume}
+        onVolumeChange={setMusicVolume}
+        onClose={() => setShowJamendoModal(false)}
+        onSelectTrack={(track) => {
+          setAttachedBackgroundMusic(track);
+          setSelectedMusic(track.title);
+          setShowMusicPicker(false);
+        }}
+      />
     </div>
   );
 };

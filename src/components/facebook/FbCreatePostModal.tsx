@@ -22,9 +22,11 @@ import {
   Share2,
   PlusCircle,
   Megaphone,
+  Search,
 } from 'lucide-react';
-import { PostItem, UserProfile } from '../../types';
+import { BackgroundMusicTrack, PostItem, UserProfile } from '../../types';
 import { FbBoostPostModal } from './FbBoostPostModal';
+import { YtJamendoMusicModal } from '../youtube/YtJamendoMusicModal';
 import {
   ADULT_BLOCK_MESSAGE,
   checkMediaFilenamesSafe,
@@ -192,6 +194,10 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
 
   // Pills & Step 2 options state
   const [selectedMusic, setSelectedMusic] = useState<string | null>(null);
+  const [attachedBackgroundMusic, setAttachedBackgroundMusic] =
+    useState<BackgroundMusicTrack | null>(null);
+  const [musicVolume, setMusicVolume] = useState<number>(70);
+  const [showJamendoModal, setShowJamendoModal] = useState(false);
   const [showMusicPicker, setShowMusicPicker] = useState(false);
   const [showStep2MusicSheet, setShowStep2MusicSheet] = useState(false);
 
@@ -571,7 +577,10 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
         location: selectedLocation || undefined,
         feeling: selectedFeeling || undefined,
         taggedFriends: taggedFriends.length > 0 ? taggedFriends : undefined,
-        musicTitle: selectedMusic || undefined,
+        musicTitle: attachedBackgroundMusic?.title || selectedMusic || undefined,
+        backgroundMusic: attachedBackgroundMusic
+          ? { ...attachedBackgroundMusic, volume: musicVolume }
+          : undefined,
         aiLabeled: aiLabeled || undefined,
         sharedGroups: selectedGroups.length > 0 ? selectedGroups : undefined,
         reactions: {
@@ -835,13 +844,24 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
             </button>
 
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-4 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowJamendoModal(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-emerald-500/40 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[12.5px] font-bold shrink-0 cursor-pointer transition-colors"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Search All Music / Islamic</span>
+              </button>
               {QUICK_MUSIC_SUGGESTIONS.map((item) => {
-                const isActive = selectedMusic === item.title;
+                const isActive = selectedMusic === item.title && !attachedBackgroundMusic;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSelectedMusic(isActive ? null : item.title)}
+                    onClick={() => {
+                      setAttachedBackgroundMusic(null);
+                      setSelectedMusic(isActive ? null : item.title);
+                    }}
                     className={`flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border text-[13px] font-medium shrink-0 transition-colors cursor-pointer ${
                       isActive
                         ? 'bg-[#E7F3FF] border-[#0866FF] text-[#0866FF] font-semibold'
@@ -859,16 +879,30 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
               })}
             </div>
 
-            {showStep2MusicSheet && (
+            {(showStep2MusicSheet || attachedBackgroundMusic) && (
               <div className="mx-4 mt-2.5 p-2.5 rounded-xl bg-[#F7F8FA] border border-[#E4E6EB] flex items-center justify-between gap-2">
-                <span className="text-xs text-[#65676B]">
-                  {selectedMusic ? `নির্বাচিত: ${selectedMusic}` : 'উপরের তালিকা থেকে অডিও সিলেক্ট করুন'}
-                </span>
-                {selectedMusic && (
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold text-[#050505] block truncate">
+                    {attachedBackgroundMusic
+                      ? `${attachedBackgroundMusic.title}${attachedBackgroundMusic.artist ? ` · ${attachedBackgroundMusic.artist}` : ''} (${musicVolume}%)`
+                      : selectedMusic
+                      ? `নির্বাচিত: ${selectedMusic}`
+                      : 'উপরের তালিকা থেকে অডিও সিলেক্ট বা সার্চ করুন'}
+                  </span>
+                  {attachedBackgroundMusic && (
+                    <span className="text-[10px] font-bold text-emerald-700">
+                      Copyright Safe - Jamendo Music
+                    </span>
+                  )}
+                </div>
+                {(selectedMusic || attachedBackgroundMusic) && (
                   <button
                     type="button"
-                    onClick={() => setSelectedMusic(null)}
-                    className="text-xs font-bold text-rose-600 cursor-pointer"
+                    onClick={() => {
+                      setSelectedMusic(null);
+                      setAttachedBackgroundMusic(null);
+                    }}
+                    className="text-xs font-bold text-rose-600 cursor-pointer shrink-0"
                   >
                     সরান
                   </button>
@@ -1125,6 +1159,18 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
             }}
           />
         )}
+
+        <YtJamendoMusicModal
+          isOpen={showJamendoModal}
+          selectedTrack={attachedBackgroundMusic}
+          volume={musicVolume}
+          onVolumeChange={setMusicVolume}
+          onClose={() => setShowJamendoModal(false)}
+          onSelectTrack={(track) => {
+            setAttachedBackgroundMusic(track);
+            setSelectedMusic(track.title);
+          }}
+        />
       </div>
     );
   }
@@ -1367,8 +1413,18 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
 
         {/* Music Picker subdrawer */}
         {showMusicPicker && (
-          <div className="p-3 bg-[#F7F8FA] rounded-xl border border-teal-300 space-y-2 animate-in fade-in">
-            <p className="text-xs font-bold text-teal-700">অডিও বা তিলাওয়াত নির্বাচন করুন:</p>
+          <div className="p-3 bg-[#F7F8FA] rounded-xl border border-teal-300 space-y-2.5 animate-in fade-in">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-teal-700">যেকোনো গান বা ইসলামিক অডিও নির্বাচন করুন:</p>
+              <button
+                type="button"
+                onClick={() => setShowJamendoModal(true)}
+                className="px-2.5 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Search className="w-3 h-3" />
+                <span>Search All Music</span>
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {[
                 'সূরা আর-রহমান তিলাওয়াত 🎵',
@@ -1380,6 +1436,7 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
                   key={m}
                   type="button"
                   onClick={() => {
+                    setAttachedBackgroundMusic(null);
                     setSelectedMusic(m);
                     setShowMusicPicker(false);
                   }}
@@ -1731,6 +1788,18 @@ export const FbCreatePostModal: React.FC<FbCreatePostModalProps> = ({
         </button>
       </div>
 
+      <YtJamendoMusicModal
+        isOpen={showJamendoModal}
+        selectedTrack={attachedBackgroundMusic}
+        volume={musicVolume}
+        onVolumeChange={setMusicVolume}
+        onClose={() => setShowJamendoModal(false)}
+        onSelectTrack={(track) => {
+          setAttachedBackgroundMusic(track);
+          setSelectedMusic(track.title);
+          setShowMusicPicker(false);
+        }}
+      />
     </div>
   );
 };

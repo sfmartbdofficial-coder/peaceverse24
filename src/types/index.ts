@@ -78,6 +78,7 @@ export interface PostItem {
   goldenGiftsAmount?: number;
   createdAtMillis?: number;
   musicTitle?: string;
+  backgroundMusic?: BackgroundMusicTrack;
   aiLabeled?: boolean;
   sharedGroups?: string[];
   isFreshUpload?: boolean;
@@ -86,6 +87,21 @@ export interface PostItem {
   hashtags?: string[];
   channelSubscribers?: number;
   isShort?: boolean;
+}
+
+export interface BackgroundMusicTrack {
+  id: string;
+  title: string;
+  artist?: string;
+  category?: string;
+  tags?: string;
+  duration?: string;
+  durationSeconds?: number;
+  audioUrl: string;
+  volume: number; // 0 to 100
+  isIslamic?: boolean;
+  copyrightSafe: true;
+  source: 'Jamendo Music';
 }
 
 export interface StoryItem {
