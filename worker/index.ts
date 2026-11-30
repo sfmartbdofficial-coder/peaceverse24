@@ -9,6 +9,9 @@ import {
   BUILD_BUNNY_STREAM_API_KEY,
   BUILD_BUNNY_STREAM_CDN_HOST,
   BUILD_PIXABAY_API_KEY,
+  BUILD_LIVEKIT_API_KEY,
+  BUILD_LIVEKIT_API_SECRET,
+  BUILD_LIVEKIT_URL,
 } from './build-env';
 import { handleWorkerAdminRoutes } from './adminHub';
 
@@ -99,6 +102,12 @@ interface WorkerEnv {
   BUNNY_CDN_HOST?: string;
   ZEGO_APP_ID?: string;
   ZEGO_SERVER_SECRET?: string;
+  LIVEKIT_API_KEY?: string;
+  LIVEKIT_API_SECRET?: string;
+  LIVEKIT_URL?: string;
+  LIVEKIT_WS_URL?: string;
+  VITE_LIVEKIT_API_KEY?: string;
+  VITE_LIVEKIT_URL?: string;
 }
 
 const JSON_HEADERS: Record<string, string> = {
@@ -273,6 +282,68 @@ async function signChallenge(secret: string, message: string): Promise<string> {
   );
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode(message));
   return toBase64Url(new Uint8Array(sig));
+}
+
+function normalizeWorkerLiveKitWsUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('wss://') || trimmed.startsWith('ws://')) return trimmed;
+  if (trimmed.startsWith('https://')) return 'wss://' + trimmed.slice('https://'.length);
+  if (trimmed.startsWith('http://')) return 'ws://' + trimmed.slice('http://'.length);
+  return `wss://${trimmed}`;
+}
+
+function normalizeWorkerLiveKitHttpUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  if (trimmed.startsWith('wss://')) return 'https://' + trimmed.slice('wss://'.length);
+  if (trimmed.startsWith('ws://')) return 'http://' + trimmed.slice('ws://'.length);
+  return `https://${trimmed}`;
+}
+
+function resolveWorkerLiveKitConfig(env: WorkerEnv): {
+  apiKey: string;
+  apiSecret: string;
+  wsUrl: string;
+  httpUrl: string;
+} | null {
+  const apiKey = (
+    env.LIVEKIT_API_KEY ||
+    env.VITE_LIVEKIT_API_KEY ||
+    BUILD_LIVEKIT_API_KEY ||
+    ''
+  ).trim();
+  const apiSecret = (
+    env.LIVEKIT_API_SECRET ||
+    BUILD_LIVEKIT_API_SECRET ||
+    ''
+  ).trim();
+  const rawUrl = (
+    env.LIVEKIT_URL ||
+    env.LIVEKIT_WS_URL ||
+    env.VITE_LIVEKIT_URL ||
+    BUILD_LIVEKIT_URL ||
+    ''
+  ).trim();
+  if (!apiKey || !apiSecret || !rawUrl) return null;
+  const wsUrl = normalizeWorkerLiveKitWsUrl(rawUrl);
+  const httpUrl = normalizeWorkerLiveKitHttpUrl(rawUrl);
+  if (!wsUrl || !httpUrl) return null;
+  return { apiKey, apiSecret, wsUrl, httpUrl };
+}
+
+async function signWorkerLiveKitJwt(
+  apiKey: string,
+  apiSecret: string,
+  payload: Record<string, any>
+): Promise<string> {
+  const enc = new TextEncoder();
+  const headerB64 = toBase64Url(enc.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
+  const bodyB64 = toBase64Url(enc.encode(JSON.stringify({ iss: apiKey, ...payload })));
+  const signingInput = `${headerB64}.${bodyB64}`;
+  const sigB64 = await signChallenge(apiSecret, signingInput);
+  return `${signingInput}.${sigB64}`;
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -1649,6 +1720,201 @@ export default {
             userId,
             token: '04' + btoa(bin),
             expiresAt: expire,
+          }),
+          { status: 200, headers: JSON_HEADERS }
+        );
+      }
+
+      if (url.pathname === '/api/livekit/token' && request.method === 'POST') {
+        const projectId = env.FIREBASE_PROJECT_ID?.trim() || 'gen-lang-client-0936405543';
+        const verified = await verifyWorkerFirebaseToken(request.headers.get('authorization'), projectId).catch(
+          () => null
+        );
+        const body: any = await request.json().catch(() => ({}));
+        const rawRoomId = typeof body?.roomId === 'string' ? body.roomId : 'peace-live-room';
+        const roomId =
+          rawRoomId.replace(/[<>]/g, '').trim().slice(0, 120).replace(/[^a-zA-Z0-9._-]/g, '_') ||
+          'peace-live-room';
+        const rawParticipantId =
+          typeof body?.participantId === 'string' ? body.participantId.replace(/[<>]/g, '').trim().slice(0, 90) : '';
+        const randBytes = new Uint8Array(4);
+        crypto.getRandomValues(randBytes);
+        const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        const identity =
+          verified?.uid ||
+          rawParticipantId.replace(/[^a-zA-Z0-9._:-]/g, '_') ||
+          `guest-${randHex}`;
+        const participantName =
+          (typeof body?.participantName === 'string' ? body.participantName.replace(/[<>]/g, '').trim().slice(0, 80) : '') ||
+          'Member';
+        const participantAvatar =
+          typeof body?.participantAvatar === 'string' ? body.participantAvatar.trim().slice(0, 300) : '';
+        const role = body?.role === 'host' ? 'host' : body?.role === 'guest' ? 'guest' : 'viewer';
+        const canPublish = Boolean(body?.canPublish);
+
+        const cfg = resolveWorkerLiveKitConfig(env);
+        if (!cfg) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              configured: false,
+              reason: 'LIVEKIT_NOT_CONFIGURED',
+              roomId,
+              identity,
+            }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        }
+
+        const now = Math.floor(Date.now() / 1000);
+        const exp = now + 4 * 3600;
+        const token = await signWorkerLiveKitJwt(cfg.apiKey, cfg.apiSecret, {
+          sub: identity,
+          name: participantName,
+          nbf: now - 10,
+          exp,
+          metadata: JSON.stringify({ avatar: participantAvatar, role }),
+          video: {
+            roomJoin: true,
+            room: roomId,
+            canPublish,
+            canSubscribe: true,
+            canPublishData: true,
+          },
+        });
+
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            configured: true,
+            mode: 'livekit',
+            roomId,
+            identity,
+            url: cfg.wsUrl,
+            token,
+            expiresAt: exp,
+          }),
+          { status: 200, headers: JSON_HEADERS }
+        );
+      }
+
+      if (url.pathname === '/api/livekit/moderate' && request.method === 'POST') {
+        const body: any = await request.json().catch(() => ({}));
+        const roomId =
+          typeof body?.roomId === 'string'
+            ? body.roomId.replace(/[<>]/g, '').trim().slice(0, 120).replace(/[^a-zA-Z0-9._-]/g, '_')
+            : '';
+        const targetIdentity =
+          typeof body?.targetIdentity === 'string'
+            ? body.targetIdentity.replace(/[<>]/g, '').trim().slice(0, 90)
+            : '';
+        const action = body?.action === 'remove' ? 'remove' : 'mute';
+        const muted = body?.muted !== false;
+        const providedTrackSid =
+          typeof body?.trackSid === 'string' ? body.trackSid.replace(/[<>]/g, '').trim().slice(0, 90) : '';
+
+        if (!roomId || !targetIdentity) {
+          return new Response(
+            JSON.stringify({ ok: false, error: 'roomId and targetIdentity are required.' }),
+            { status: 400, headers: JSON_HEADERS }
+          );
+        }
+
+        const cfg = resolveWorkerLiveKitConfig(env);
+        if (!cfg) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              configured: false,
+              enforcedLocally: true,
+              action,
+              roomId,
+              targetIdentity,
+            }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        }
+
+        const now = Math.floor(Date.now() / 1000);
+        const adminToken = await signWorkerLiveKitJwt(cfg.apiKey, cfg.apiSecret, {
+          nbf: now - 10,
+          exp: now + 120,
+          video: {
+            roomAdmin: true,
+            room: roomId,
+          },
+        });
+
+        const twirpHeaders = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        };
+
+        if (action === 'remove') {
+          const resp = await fetch(`${cfg.httpUrl}/twirp/livekit.RoomService/RemoveParticipant`, {
+            method: 'POST',
+            headers: twirpHeaders,
+            body: JSON.stringify({ room: roomId, identity: targetIdentity }),
+          });
+          if (!resp.ok && resp.status !== 404) {
+            const errText = await resp.text().catch(() => '');
+            return new Response(
+              JSON.stringify({ ok: false, error: errText || `LiveKit remove failed (${resp.status})` }),
+              { status: 502, headers: JSON_HEADERS }
+            );
+          }
+          return new Response(
+            JSON.stringify({ ok: true, configured: true, action: 'remove', roomId, targetIdentity }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        }
+
+        let trackSid = providedTrackSid;
+        if (!trackSid) {
+          const participantResp = await fetch(`${cfg.httpUrl}/twirp/livekit.RoomService/GetParticipant`, {
+            method: 'POST',
+            headers: twirpHeaders,
+            body: JSON.stringify({ room: roomId, identity: targetIdentity }),
+          });
+          if (participantResp.ok) {
+            const pData: any = await participantResp.json().catch(() => null);
+            const tracks = Array.isArray(pData?.tracks) ? pData.tracks : [];
+            const audioTrack = tracks.find(
+              (t: any) => t?.type === 'AUDIO' || t?.type === 0 || t?.source === 'MICROPHONE' || t?.source === 2
+            );
+            if (audioTrack?.sid) trackSid = String(audioTrack.sid);
+          }
+        }
+
+        if (trackSid) {
+          const muteResp = await fetch(`${cfg.httpUrl}/twirp/livekit.RoomService/MutePublishedTrack`, {
+            method: 'POST',
+            headers: twirpHeaders,
+            body: JSON.stringify({
+              room: roomId,
+              identity: targetIdentity,
+              track_sid: trackSid,
+              muted,
+            }),
+          });
+          if (!muteResp.ok && muteResp.status !== 404) {
+            const errText = await muteResp.text().catch(() => '');
+            return new Response(
+              JSON.stringify({ ok: false, error: errText || `LiveKit mute failed (${muteResp.status})` }),
+              { status: 502, headers: JSON_HEADERS }
+            );
+          }
+        }
+
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            configured: true,
+            action: 'mute',
+            muted,
+            roomId,
+            targetIdentity,
+            trackSid: trackSid || null,
           }),
           { status: 200, headers: JSON_HEADERS }
         );

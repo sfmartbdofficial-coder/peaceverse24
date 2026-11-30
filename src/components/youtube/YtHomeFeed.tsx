@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Film, Play, Plus, SearchX, ChevronRight } from 'lucide-react';
+import { Film, Play, Plus, SearchX, ChevronRight, Radio } from 'lucide-react';
 import { PostItem } from '../../types';
 import { YtVideoCard } from './YtVideoCard';
 import { isTargetFollowedLocally } from '../../lib/firebase';
@@ -25,6 +25,7 @@ interface YtHomeFeedProps {
   onDeleteVideo?: (post: PostItem) => void;
   onOpenUpload: () => void;
   onOpenEmailAuth?: () => void;
+  onOpenLive?: () => void;
 }
 
 const CATEGORIES = [
@@ -109,6 +110,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onDeleteVideo,
   onOpenUpload,
   onOpenEmailAuth,
+  onOpenLive,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
@@ -159,14 +161,24 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto pb-24">
-      {/* Category Chip Strip */}
+      {/* Category Chip Strip + Live Rooms Button */}
       <div className="sticky top-14 z-30 bg-white/95 backdrop-blur-sm border-b border-zinc-200 px-3 sm:px-5 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        {onOpenLive && (
+          <button
+            type="button"
+            onClick={onOpenLive}
+            className="h-9 px-3.5 rounded-lg bg-gradient-to-r from-[#DC2626] to-[#E11D48] hover:brightness-110 text-white text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 shadow-sm shadow-red-500/25 cursor-pointer transition-all active:scale-95"
+          >
+            <Radio className="w-3.5 h-3.5 animate-pulse" />
+            <span>Live</span>
+          </button>
+        )}
         {CATEGORIES.map((cat) => (
           <button
             key={cat}
             type="button"
             onClick={() => setSelectedCategory(cat)}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+            className={`h-9 px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               selectedCategory === cat
                 ? 'bg-zinc-950 text-white'
                 : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-800'

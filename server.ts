@@ -2490,6 +2490,228 @@ app.post('/api/zego/token', async (req, res) => {
   }
 });
 
+function base64UrlEncode(input: Buffer | string): string {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
+  return buf
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function normalizeLiveKitWsUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('wss://') || trimmed.startsWith('ws://')) return trimmed;
+  if (trimmed.startsWith('https://')) return 'wss://' + trimmed.slice('https://'.length);
+  if (trimmed.startsWith('http://')) return 'ws://' + trimmed.slice('http://'.length);
+  return `wss://${trimmed}`;
+}
+
+function normalizeLiveKitHttpUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  if (trimmed.startsWith('wss://')) return 'https://' + trimmed.slice('wss://'.length);
+  if (trimmed.startsWith('ws://')) return 'http://' + trimmed.slice('ws://'.length);
+  return `https://${trimmed}`;
+}
+
+function resolveServerLiveKitConfig(): {
+  apiKey: string;
+  apiSecret: string;
+  wsUrl: string;
+  httpUrl: string;
+} | null {
+  const apiKey = (process.env.LIVEKIT_API_KEY || process.env.VITE_LIVEKIT_API_KEY || '').trim();
+  const apiSecret = (process.env.LIVEKIT_API_SECRET || '').trim();
+  const rawUrl = (
+    process.env.LIVEKIT_URL ||
+    process.env.LIVEKIT_WS_URL ||
+    process.env.VITE_LIVEKIT_URL ||
+    ''
+  ).trim();
+  if (!apiKey || !apiSecret || !rawUrl) return null;
+  const wsUrl = normalizeLiveKitWsUrl(rawUrl);
+  const httpUrl = normalizeLiveKitHttpUrl(rawUrl);
+  if (!wsUrl || !httpUrl) return null;
+  return { apiKey, apiSecret, wsUrl, httpUrl };
+}
+
+function signLiveKitJwt(apiKey: string, apiSecret: string, payload: Record<string, any>): string {
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = base64UrlEncode(JSON.stringify({ iss: apiKey, ...payload }));
+  const signingInput = `${header}.${body}`;
+  const sig = crypto
+    .createHmac('sha256', apiSecret)
+    .update(signingInput)
+    .digest();
+  return `${signingInput}.${base64UrlEncode(sig)}`;
+}
+
+app.post('/api/livekit/token', async (req, res) => {
+  try {
+    const verified = await verifyFirebaseBearerToken(req.headers.authorization).catch(() => null);
+    const roomId =
+      sanitizeServerText(req.body?.roomId || 'peace-live-room', 120).replace(/[^a-zA-Z0-9._-]/g, '_') ||
+      'peace-live-room';
+    const rawParticipantId = sanitizeServerText(req.body?.participantId || '', 90);
+    const identity =
+      verified?.uid ||
+      rawParticipantId.replace(/[^a-zA-Z0-9._:-]/g, '_') ||
+      `guest-${crypto.randomBytes(4).toString('hex')}`;
+    const participantName = sanitizeServerText(req.body?.participantName || 'Peaceverse Member', 80) || 'Member';
+    const participantAvatar = sanitizeServerText(req.body?.participantAvatar || '', 300);
+    const role = req.body?.role === 'host' ? 'host' : req.body?.role === 'guest' ? 'guest' : 'viewer';
+    const canPublish = Boolean(req.body?.canPublish);
+
+    const cfg = resolveServerLiveKitConfig();
+    if (!cfg) {
+      return res.json({
+        ok: true,
+        configured: false,
+        reason: 'LIVEKIT_NOT_CONFIGURED',
+        roomId,
+        identity,
+      });
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    const exp = now + 4 * 3600;
+    const token = signLiveKitJwt(cfg.apiKey, cfg.apiSecret, {
+      sub: identity,
+      name: participantName,
+      nbf: now - 10,
+      exp,
+      metadata: JSON.stringify({
+        avatar: participantAvatar,
+        role,
+      }),
+      video: {
+        roomJoin: true,
+        room: roomId,
+        canPublish,
+        canSubscribe: true,
+        canPublishData: true,
+      },
+    });
+
+    return res.json({
+      ok: true,
+      configured: true,
+      mode: 'livekit',
+      roomId,
+      identity,
+      url: cfg.wsUrl,
+      token,
+      expiresAt: exp,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to issue LiveKit token.' });
+  }
+});
+
+app.post('/api/livekit/moderate', async (req, res) => {
+  try {
+    const roomId =
+      sanitizeServerText(req.body?.roomId || '', 120).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const targetIdentity = sanitizeServerText(req.body?.targetIdentity || '', 90);
+    const action = req.body?.action === 'remove' ? 'remove' : 'mute';
+    const muted = req.body?.muted !== false;
+    const providedTrackSid = sanitizeServerText(req.body?.trackSid || '', 90);
+
+    if (!roomId || !targetIdentity) {
+      return res.status(400).json({ ok: false, error: 'roomId and targetIdentity are required.' });
+    }
+
+    const cfg = resolveServerLiveKitConfig();
+    if (!cfg) {
+      return res.json({
+        ok: true,
+        configured: false,
+        enforcedLocally: true,
+        action,
+        roomId,
+        targetIdentity,
+      });
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    const adminToken = signLiveKitJwt(cfg.apiKey, cfg.apiSecret, {
+      nbf: now - 10,
+      exp: now + 120,
+      video: {
+        roomAdmin: true,
+        room: roomId,
+      },
+    });
+
+    const twirpHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    };
+
+    if (action === 'remove') {
+      const resp = await fetch(`${cfg.httpUrl}/twirp/livekit.RoomService/RemoveParticipant`, {
+        method: 'POST',
+        headers: twirpHeaders,
+        body: JSON.stringify({ room: roomId, identity: targetIdentity }),
+      });
+      if (!resp.ok && resp.status !== 404) {
+        const errText = await resp.text().catch(() => '');
+        return res.status(502).json({ ok: false, error: errText || `LiveKit remove failed (${resp.status})` });
+      }
+      return res.json({ ok: true, configured: true, action: 'remove', roomId, targetIdentity });
+    }
+
+    let trackSid = providedTrackSid;
+    if (!trackSid) {
+      const participantResp = await fetch(`${cfg.httpUrl}/twirp/livekit.RoomService/GetParticipant`, {
+        method: 'POST',
+        headers: twirpHeaders,
+        body: JSON.stringify({ room: roomId, identity: targetIdentity }),
+      });
+      if (participantResp.ok) {
+        const pData: any = await participantResp.json().catch(() => null);
+        const tracks = Array.isArray(pData?.tracks) ? pData.tracks : [];
+        const audioTrack = tracks.find(
+          (t: any) => t?.type === 'AUDIO' || t?.type === 0 || t?.source === 'MICROPHONE' || t?.source === 2
+        );
+        if (audioTrack?.sid) trackSid = String(audioTrack.sid);
+      }
+    }
+
+    if (trackSid) {
+      const muteResp = await fetch(`${cfg.httpUrl}/twirp/livekit.RoomService/MutePublishedTrack`, {
+        method: 'POST',
+        headers: twirpHeaders,
+        body: JSON.stringify({
+          room: roomId,
+          identity: targetIdentity,
+          track_sid: trackSid,
+          muted,
+        }),
+      });
+      if (!muteResp.ok && muteResp.status !== 404) {
+        const errText = await muteResp.text().catch(() => '');
+        return res.status(502).json({ ok: false, error: errText || `LiveKit mute failed (${muteResp.status})` });
+      }
+    }
+
+    return res.json({
+      ok: true,
+      configured: true,
+      action: 'mute',
+      muted,
+      roomId,
+      targetIdentity,
+      trackSid: trackSid || null,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err?.message || 'LiveKit moderation failed.' });
+  }
+});
+
 app.put('/api/bunny/upload/:videoId', async (req, res) => {
   try {
     const streamCfg = resolveServerBunnyStream();

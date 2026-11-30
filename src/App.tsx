@@ -190,6 +190,7 @@ export default function App() {
     } catch {}
   }, [currentTab]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [liveResetTick, setLiveResetTick] = useState(0);
   const [userSearchResults, setUserSearchResults] = useState<SearchedUserProfile[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
   const [sentFriendRequests, setSentFriendRequests] = useState<Record<string, boolean>>(() =>
@@ -2929,11 +2930,12 @@ export default function App() {
             }
           />
         ) : currentTab === 'live' ? (
-          /* LIVE TAB: 6-Seat Likee-Style Peace Live + 5-Min PK Battle */
+          /* LIVE TAB: Likee/TikTok-Style LiveKit 6-Seat Peace Live + PK Battle */
           <YtPeaceLiveView
             userProfile={effectiveProfile}
             blockedCreatorIds={blockedCreatorIds}
             followsTick={followsTick}
+            resetToListTick={liveResetTick}
             onDeductCoinsAndAwardBeans={(coins, isHost) =>
               handleSendPeaceGiftAmount(coins, isHost)
             }
@@ -3043,6 +3045,10 @@ export default function App() {
             }
             onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
             onOpenUpload={() => openCreateOrUpload('choose')}
+            onOpenLive={() => {
+              setLiveResetTick((t) => t + 1);
+              navigateToTab('live');
+            }}
             onOpenEmailAuth={() => {
               setAuthModalInitialShowEmail(true);
               setShowAuthModal(true);
@@ -3057,7 +3063,10 @@ export default function App() {
           activeTab={navActiveTab}
           onSelectHome={() => navigateToTab('home')}
           onOpenCreate={() => openCreateOrUpload('choose')}
-          onSelectLive={() => navigateToTab('live')}
+          onSelectLive={() => {
+            setLiveResetTick((t) => t + 1);
+            navigateToTab('live');
+          }}
         />
       )}
 

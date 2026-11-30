@@ -211,6 +211,29 @@
   animation: monsterRoarPulse 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes liveHeartFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(0px) translateX(0px) scale(0.6);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-28px) translateX(-6px) scale(1.15);
+  }
+  65% {
+    opacity: 0.95;
+    transform: translateY(-120px) translateX(10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-200px) translateX(-8px) scale(0.8);
+  }
+}
+
+.animate-live-heart {
+  animation: liveHeartFloat 1.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @keyframes shortKenBurns {
   0% {
     transform: scale(1) translateY(0%);
