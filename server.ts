@@ -3315,6 +3315,170 @@ app.all('/api/media/:filename', async (req, res, next) => {
   return fs.createReadStream(resolvedPath).pipe(res);
 });
 
+// ==========================================
+// MEILISEARCH DOCUMENT INDEXING PROXY (SERVER-SIDE KEY)
+// ==========================================
+function resolveServerMeilisearchConfig(): { host: string; adminKey: string } | null {
+  const rawHost = (
+    process.env.MEILISEARCH_HOST ||
+    process.env.VITE_MEILISEARCH_HOST ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const adminKey = (
+    process.env.MEILISEARCH_ADMIN_KEY ||
+    process.env.MEILISEARCH_API_KEY ||
+    ''
+  ).trim();
+
+  if (!rawHost || !adminKey || rawHost.includes('YOUR_') || adminKey.includes('YOUR_')) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(rawHost);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return { host: parsed.origin + parsed.pathname.replace(/\/+$/, ''), adminKey };
+  } catch {
+    return null;
+  }
+}
+
+app.post('/api/meilisearch/index-post', async (req, res) => {
+  try {
+    const verified = await verifyFirebaseBearerToken(req.headers.authorization);
+    if (!verified) {
+      return res.status(401).json({ ok: false, error: 'Authentication required to index post.' });
+    }
+
+    const cfg = resolveServerMeilisearchConfig();
+    if (!cfg) {
+      return res.status(200).json({
+        ok: false,
+        skipped: true,
+        reason: 'MEILISEARCH_ADMIN_KEY / MEILISEARCH_API_KEY is not configured on server.',
+      });
+    }
+
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const id = sanitizeServerText(b.id, 120);
+    if (!id) {
+      return res.status(400).json({ ok: false, error: 'Missing post id.' });
+    }
+
+    const privacy = sanitizeServerText(b.privacy || 'public', 24);
+    const status = sanitizeServerText(b.status || 'approved', 24);
+    if (privacy !== 'public' || status === 'blocked' || status === 'rejected') {
+      return res.status(200).json({ ok: true, skipped: true });
+    }
+
+    const docPayload = {
+      id,
+      authorId: verified.uid,
+      authorName: sanitizeServerText(b.authorName || 'Peaceverse Creator', 80),
+      authorAvatar: typeof b.authorAvatar === 'string' ? b.authorAvatar.slice(0, 500) : '',
+      authorVerified: Boolean(b.authorVerified),
+      contentBangla: sanitizeServerText(b.contentBangla || '', 2000),
+      arabicVerse: sanitizeServerText(b.arabicVerse || '', 2000),
+      translation: sanitizeServerText(b.translation || '', 2000),
+      category: sanitizeServerText(b.category || 'Community', 40),
+      hashtags: Array.isArray(b.hashtags)
+        ? b.hashtags.slice(0, 20).map((h: any) => sanitizeServerText(String(h), 60))
+        : [],
+      mediaType: sanitizeServerText(b.mediaType || 'none', 20),
+      mediaUrl: typeof b.mediaUrl === 'string' ? b.mediaUrl.slice(0, 1000) : '',
+      thumbnailUrl: typeof b.thumbnailUrl === 'string' ? b.thumbnailUrl.slice(0, 1000) : '',
+      youtubeId: sanitizeServerText(b.youtubeId || '', 40),
+      duration: sanitizeServerText(b.duration || '', 20),
+      durationSeconds: typeof b.durationSeconds === 'number' ? Math.round(b.durationSeconds) : undefined,
+      videoKind: b.videoKind === 'reel' || b.videoKind === 'long' ? b.videoKind : undefined,
+      isShort: Boolean(b.isShort),
+      musicTitle: sanitizeServerText(b.musicTitle || '', 120),
+      createdAtMillis: typeof b.createdAtMillis === 'number' ? b.createdAtMillis : Date.now(),
+      privacy: 'public',
+      status: 'approved',
+    };
+
+    const upstream = await fetch(`${cfg.host}/indexes/posts/documents?primaryKey=id`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.adminKey}`,
+      },
+      body: JSON.stringify([docPayload]),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return res.status(200).json({ ok: false, skipped: true, error: errText || upstream.statusText });
+    }
+
+    const result = await upstream.json().catch(() => ({}));
+    return res.json({ ok: true, taskUid: result?.taskUid });
+  } catch (err: any) {
+    return res.status(200).json({ ok: false, skipped: true, error: err?.message || 'Index skipped' });
+  }
+});
+
+app.post('/api/meilisearch/index-user', async (req, res) => {
+  try {
+    const verified = await verifyFirebaseBearerToken(req.headers.authorization);
+    if (!verified) {
+      return res.status(401).json({ ok: false, error: 'Authentication required to index user.' });
+    }
+
+    const cfg = resolveServerMeilisearchConfig();
+    if (!cfg) {
+      return res.status(200).json({
+        ok: false,
+        skipped: true,
+        reason: 'MEILISEARCH_ADMIN_KEY / MEILISEARCH_API_KEY is not configured on server.',
+      });
+    }
+
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const displayName = sanitizeServerText(b.displayName || b.name || '', 120);
+    if (!displayName) {
+      return res.status(400).json({ ok: false, error: 'Missing displayName.' });
+    }
+
+    const docPayload = {
+      id: verified.uid,
+      uid: verified.uid,
+      displayName,
+      name: displayName,
+      username: sanitizeServerText(b.username || '', 80),
+      avatar: typeof b.avatar === 'string' ? b.avatar.slice(0, 1000) : '',
+      bio: sanitizeServerText(b.bio || '', 300),
+      location: sanitizeServerText(b.location || '', 120),
+      verified: Boolean(b.verified),
+      isCreator: Boolean(b.isCreator),
+      allowFriendRequests: b.allowFriendRequests !== false,
+      updatedAtMillis: Date.now(),
+    };
+
+    const upstream = await fetch(`${cfg.host}/indexes/users/documents?primaryKey=id`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.adminKey}`,
+      },
+      body: JSON.stringify([docPayload]),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return res.status(200).json({ ok: false, skipped: true, error: errText || upstream.statusText });
+    }
+
+    const result = await upstream.json().catch(() => ({}));
+    return res.json({ ok: true, taskUid: result?.taskUid });
+  } catch (err: any) {
+    return res.status(200).json({ ok: false, skipped: true, error: err?.message || 'Index skipped' });
+  }
+});
+
 registerAdminHubRoutes(app);
 
 async function startServer() {

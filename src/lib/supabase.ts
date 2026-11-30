@@ -427,3 +427,87 @@ export async function fetchSupabaseProfiles(): Promise<
   }
 }
 
+function escapeSupabaseIlikeTerm(raw: string): string {
+  return raw
+    .trim()
+    .slice(0, 80)
+    .replace(/[%_\\,()."']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function searchSupabaseUsers(rawQuery: string, maxResults = 20): Promise<
+  Array<{
+    id: string;
+    uid: string;
+    displayName: string;
+    username?: string;
+    avatar: string;
+    bio?: string;
+    location?: string;
+    verified?: boolean;
+    allowFriendRequests?: boolean;
+  }>
+> {
+  if (!supabase) return [];
+  const clean = escapeSupabaseIlikeTerm(rawQuery);
+  if (!clean) return [];
+
+  try {
+    const pattern = `%${clean}%`;
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .or(`display_name.ilike.${pattern},name.ilike.${pattern},username.ilike.${pattern},bio.ilike.${pattern}`)
+      .limit(maxResults);
+
+    if (error || !Array.isArray(data)) return [];
+    return data
+      .map((row: any) => {
+        const displayName = sanitizeInput(
+          String(row.display_name || row.displayName || row.name || ''),
+          120
+        );
+        if (!displayName) return null;
+        return {
+          id: String(row.id || row.uid || ''),
+          uid: String(row.uid || row.id || ''),
+          displayName,
+          username: row.username ? sanitizeInput(String(row.username), 80) : undefined,
+          avatar:
+            sanitizeUrl(String(row.avatar || row.photo_url || '')) ||
+            `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(
+              displayName
+            )}&backgroundColor=1877f2,0ea5e9,3b82f6`,
+          bio: row.bio ? sanitizeInput(String(row.bio), 300) : undefined,
+          location: row.location ? sanitizeInput(String(row.location), 120) : undefined,
+          verified: Boolean(row.verified),
+          allowFriendRequests: row.allow_friend_requests !== false,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x && x.id));
+  } catch {
+    return [];
+  }
+}
+
+export async function searchSupabasePosts(rawQuery: string, maxResults = 30): Promise<PostItem[]> {
+  if (!supabase) return [];
+  const clean = escapeSupabaseIlikeTerm(rawQuery);
+  if (!clean) return [];
+
+  try {
+    const pattern = `%${clean}%`;
+    const { data, error } = await supabase
+      .from('posts')
+      .select('*')
+      .or(`content_bangla.ilike.${pattern},content.ilike.${pattern},author_name.ilike.${pattern}`)
+      .order('created_at', { ascending: false })
+      .limit(maxResults);
+
+    if (error || !Array.isArray(data)) return [];
+    return data.map(mapSupabasePostToPostItem);
+  } catch {
+    return [];
+  }
+}

@@ -1,6 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Film, Play, Plus, SearchX, ChevronRight, Radio } from 'lucide-react';
-import { PostItem } from '../../types';
+import {
+  Film,
+  Play,
+  Plus,
+  SearchX,
+  ChevronRight,
+  Radio,
+  Users,
+  BadgeCheck,
+  Loader2,
+  X,
+} from 'lucide-react';
+import { PostItem, SearchedUserProfile } from '../../types';
 import { YtVideoCard } from './YtVideoCard';
 import { isTargetFollowedLocally } from '../../lib/firebase';
 import { useResolvedMediaUrl } from '../../lib/mediaStorage';
@@ -11,6 +22,9 @@ interface YtHomeFeedProps {
   currentUserId?: string;
   currentUserName?: string;
   searchQuery: string;
+  searchedUsers?: SearchedUserProfile[];
+  searchedPosts?: PostItem[];
+  isSearching?: boolean;
   blockedCreatorIds: string[];
   followsTick: number;
   onToggleSubscribe: (post: PostItem) => void;
@@ -26,6 +40,8 @@ interface YtHomeFeedProps {
   onOpenUpload: () => void;
   onOpenEmailAuth?: () => void;
   onOpenLive?: () => void;
+  onOpenUserProfile?: (user: SearchedUserProfile) => void;
+  onClearSearch?: () => void;
 }
 
 const CATEGORIES = [
@@ -96,6 +112,9 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   currentUserId,
   currentUserName,
   searchQuery,
+  searchedUsers = [],
+  searchedPosts = [],
+  isSearching = false,
   blockedCreatorIds,
   followsTick,
   onToggleSubscribe,
@@ -111,14 +130,18 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onOpenUpload,
   onOpenEmailAuth,
   onOpenLive,
+  onOpenUserProfile,
+  onClearSearch,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
   const blockedSet = useMemo(() => new Set(blockedCreatorIds), [blockedCreatorIds]);
+  const isSearchActive = searchQuery.trim().length > 0;
 
   const unblockedVideoPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return posts.filter((p) => {
+
+    const matchesFilters = (p: PostItem, checkText: boolean) => {
       if (p.status === 'blocked' || p.status === 'rejected') return false;
       const authorKey = p.authorId || p.author.name;
       if (blockedSet.has(authorKey) || blockedSet.has(p.author.name)) return false;
@@ -130,13 +153,38 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         if (!cat.includes(key) && !text.includes(key)) return false;
       }
 
-      if (q) {
+      if (checkText && q) {
         const hay = `${p.contentBangla || ''} ${p.author.name} ${p.category || ''} ${(p.hashtags || []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
-    });
-  }, [posts, blockedSet, selectedCategory, searchQuery]);
+    };
+
+    if (!q) {
+      return posts.filter((p) => matchesFilters(p, false));
+    }
+
+    // Merge remote Meilisearch/Supabase post hits first, then matching local feed posts
+    const byId = new Map<string, PostItem>();
+    for (const remotePost of searchedPosts) {
+      if (matchesFilters(remotePost, false) && !byId.has(remotePost.id)) {
+        byId.set(remotePost.id, remotePost);
+      }
+    }
+    for (const localPost of posts) {
+      if (matchesFilters(localPost, true) && !byId.has(localPost.id)) {
+        byId.set(localPost.id, localPost);
+      }
+    }
+    return Array.from(byId.values());
+  }, [posts, searchedPosts, blockedSet, selectedCategory, searchQuery]);
+
+  const visibleSearchedUsers = useMemo(() => {
+    if (!isSearchActive) return [];
+    return searchedUsers.filter(
+      (u) => !blockedSet.has(u.id) && !blockedSet.has(u.displayName)
+    );
+  }, [isSearchActive, searchedUsers, blockedSet]);
 
   const shortsList = useMemo(() => {
     return unblockedVideoPosts.filter((p) => {
@@ -189,8 +237,126 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         ))}
       </div>
 
-      {/* Peace Shorts Shelf */}
-      {shortsList.length > 0 && !searchQuery.trim() && (
+      {/* People / Users Results ON TOP when searching (Meilisearch users index + Supabase fallback) */}
+      {isSearchActive && (visibleSearchedUsers.length > 0 || isSearching) && (
+        <section className="px-3 sm:px-5 pt-4 pb-2 border-b border-zinc-200/80">
+          <div className="flex items-center justify-between mb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg bg-[#16A34A]/10 text-[#16A34A] flex items-center justify-center">
+                <Users className="w-4 h-4" />
+              </span>
+              <h2 className="text-sm sm:text-base font-extrabold text-zinc-950 tracking-tight">
+                People &amp; Channels
+              </h2>
+              {visibleSearchedUsers.length > 0 && (
+                <span className="text-xs font-semibold text-zinc-500">
+                  ({visibleSearchedUsers.length})
+                </span>
+              )}
+              {isSearching && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#16A34A]" />
+              )}
+            </div>
+            {onClearSearch && (
+              <button
+                type="button"
+                onClick={onClearSearch}
+                className="text-xs font-bold text-zinc-600 hover:text-zinc-950 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Clear</span>
+              </button>
+            )}
+          </div>
+
+          {visibleSearchedUsers.length > 0 && (
+            <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-2">
+              {visibleSearchedUsers.map((person) => {
+                void followsTick;
+                const isSub = isTargetFollowedLocally(person.id, person.displayName);
+                const fallbackAvatar = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(
+                  person.displayName || 'User'
+                )}&backgroundColor=16a34a,0866ff`;
+
+                return (
+                  <div
+                    key={person.id}
+                    className="min-w-[235px] max-w-[260px] p-3 rounded-2xl bg-white border border-zinc-200 shadow-2xs flex items-center justify-between gap-2.5 shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenUserProfile?.(person)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                    >
+                      <img
+                        src={person.avatar || fallbackAvatar}
+                        alt={person.displayName}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = fallbackAvatar;
+                        }}
+                        className="w-11 h-11 rounded-full object-cover border border-zinc-200 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="text-xs sm:text-sm font-extrabold text-zinc-950 group-hover:underline truncate">
+                            {person.displayName}
+                          </span>
+                          {person.verified && (
+                            <BadgeCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-500 truncate">
+                          {person.username ? `@${person.username}` : person.bio || person.location || 'Peaceverse Member'}
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleSubscribe({
+                          id: `user-${person.id}`,
+                          authorId: person.id,
+                          author: {
+                            name: person.displayName,
+                            avatar: person.avatar || fallbackAvatar,
+                            verified: Boolean(person.verified),
+                          },
+                          timeAgo: 'Now',
+                          isPublic: true,
+                          contentBangla: '',
+                          mediaType: 'none',
+                          category: 'Community',
+                          reactions: {
+                            total: 0,
+                            likeCount: 0,
+                            loveCount: 0,
+                            subhanallahCount: 0,
+                            mashaallahCount: 0,
+                          },
+                          comments: [],
+                          sharesCount: 0,
+                          isSaved: false,
+                        })
+                      }
+                      className={`h-8 px-2.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                        isSub
+                          ? 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                          : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
+                      }`}
+                    >
+                      {isSub ? 'Following' : 'Follow'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Peace Shorts Shelf (also shown during search if matching shorts/reels exist) */}
+      {shortsList.length > 0 && (
         <section className="px-3 sm:px-5 pt-4 pb-2 border-b border-zinc-200/80">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
@@ -224,25 +390,27 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         </section>
       )}
 
-      {/* Main Vertical YouTube Video Feed */}
+      {/* Main Vertical YouTube Video & Posts Feed */}
       {mainVideos.length === 0 ? (
-        <div className="px-4 py-16 text-center max-w-md mx-auto space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-zinc-100 text-zinc-500 flex items-center justify-center mx-auto">
-            <SearchX className="w-7 h-7" />
+        isSearchActive && visibleSearchedUsers.length > 0 ? null : (
+          <div className="px-4 py-16 text-center max-w-md mx-auto space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-zinc-100 text-zinc-500 flex items-center justify-center mx-auto">
+              <SearchX className="w-7 h-7" />
+            </div>
+            <h3 className="text-base font-extrabold text-zinc-950">No matching videos found</h3>
+            <p className="text-xs text-zinc-500">
+              Try another keyword, switch category, or upload your own peaceful Halal video.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="h-10 px-5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Upload Video</span>
+            </button>
           </div>
-          <h3 className="text-base font-extrabold text-zinc-950">No matching videos found</h3>
-          <p className="text-xs text-zinc-500">
-            Try another keyword, switch category, or upload your own peaceful Halal video.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenUpload}
-            className="h-10 px-5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Upload Video</span>
-          </button>
-        </div>
+        )
       ) : (
         <div className="sm:px-5 sm:pt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-0 sm:gap-5">
           {mainVideos.map((post) => {

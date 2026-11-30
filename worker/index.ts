@@ -13,6 +13,8 @@ import {
   BUILD_LIVEKIT_API_SECRET,
   BUILD_LIVEKIT_URL,
   BUILD_JAMENDO_CLIENT_ID,
+  BUILD_MEILISEARCH_HOST,
+  BUILD_MEILISEARCH_ADMIN_KEY,
 } from './build-env';
 import { handleWorkerAdminRoutes } from './adminHub';
 
@@ -112,6 +114,10 @@ interface WorkerEnv {
   VITE_LIVEKIT_URL?: string;
   JAMENDO_CLIENT_ID?: string;
   VITE_JAMENDO_CLIENT_ID?: string;
+  MEILISEARCH_HOST?: string;
+  MEILISEARCH_API_KEY?: string;
+  MEILISEARCH_ADMIN_KEY?: string;
+  VITE_MEILISEARCH_HOST?: string;
 }
 
 const JSON_HEADERS: Record<string, string> = {
@@ -2177,6 +2183,214 @@ export default {
           }),
           { status: 200, headers: JSON_HEADERS }
         );
+      }
+
+      if (url.pathname === '/api/meilisearch/index-post' && request.method === 'POST') {
+        const projectId = env.FIREBASE_PROJECT_ID?.trim() || 'gen-lang-client-0936405543';
+        const verified = await verifyWorkerFirebaseToken(request.headers.get('authorization'), projectId);
+        if (!verified) {
+          return new Response(
+            JSON.stringify({ ok: false, error: 'Authentication required to index post.' }),
+            { status: 401, headers: JSON_HEADERS }
+          );
+        }
+
+        const rawHost = (
+          env.MEILISEARCH_HOST ||
+          env.VITE_MEILISEARCH_HOST ||
+          BUILD_MEILISEARCH_HOST ||
+          ''
+        )
+          .trim()
+          .replace(/\/+$/, '');
+        const adminKey = (
+          env.MEILISEARCH_ADMIN_KEY ||
+          env.MEILISEARCH_API_KEY ||
+          BUILD_MEILISEARCH_ADMIN_KEY ||
+          ''
+        ).trim();
+
+        if (!rawHost || !adminKey || rawHost.includes('YOUR_') || adminKey.includes('YOUR_')) {
+          return new Response(
+            JSON.stringify({ ok: false, skipped: true, reason: 'MEILISEARCH_ADMIN_KEY not configured.' }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        }
+
+        let targetOriginHost = '';
+        try {
+          const parsed = new URL(rawHost);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            throw new Error('Invalid protocol');
+          }
+          targetOriginHost = parsed.origin + parsed.pathname.replace(/\/+$/, '');
+        } catch {
+          return new Response(JSON.stringify({ ok: false, skipped: true }), {
+            status: 200,
+            headers: JSON_HEADERS,
+          });
+        }
+
+        const b: any = await request.json().catch(() => ({}));
+        const id = typeof b?.id === 'string' ? b.id.replace(/[<>]/g, '').trim().slice(0, 120) : '';
+        if (!id) {
+          return new Response(JSON.stringify({ ok: false, error: 'Missing post id.' }), {
+            status: 400,
+            headers: JSON_HEADERS,
+          });
+        }
+
+        const privacy = String(b?.privacy || 'public').trim();
+        const status = String(b?.status || 'approved').trim();
+        if (privacy !== 'public' || status === 'blocked' || status === 'rejected') {
+          return new Response(JSON.stringify({ ok: true, skipped: true }), {
+            status: 200,
+            headers: JSON_HEADERS,
+          });
+        }
+
+        const docPayload = {
+          id,
+          authorId: verified.uid,
+          authorName: String(b?.authorName || 'Peaceverse Creator').replace(/[<>]/g, '').trim().slice(0, 80),
+          authorAvatar: typeof b?.authorAvatar === 'string' ? b.authorAvatar.slice(0, 500) : '',
+          authorVerified: Boolean(b?.authorVerified),
+          contentBangla: String(b?.contentBangla || '').replace(/[<>]/g, '').trim().slice(0, 2000),
+          arabicVerse: String(b?.arabicVerse || '').replace(/[<>]/g, '').trim().slice(0, 2000),
+          translation: String(b?.translation || '').replace(/[<>]/g, '').trim().slice(0, 2000),
+          category: String(b?.category || 'Community').replace(/[<>]/g, '').trim().slice(0, 40),
+          hashtags: Array.isArray(b?.hashtags)
+            ? b.hashtags.slice(0, 20).map((h: any) => String(h).replace(/[<>]/g, '').slice(0, 60))
+            : [],
+          mediaType: String(b?.mediaType || 'none').slice(0, 20),
+          mediaUrl: typeof b?.mediaUrl === 'string' ? b.mediaUrl.slice(0, 1000) : '',
+          thumbnailUrl: typeof b?.thumbnailUrl === 'string' ? b.thumbnailUrl.slice(0, 1000) : '',
+          youtubeId: String(b?.youtubeId || '').slice(0, 40),
+          duration: String(b?.duration || '').slice(0, 20),
+          durationSeconds: typeof b?.durationSeconds === 'number' ? Math.round(b.durationSeconds) : undefined,
+          videoKind: b?.videoKind === 'reel' || b?.videoKind === 'long' ? b.videoKind : undefined,
+          isShort: Boolean(b?.isShort),
+          musicTitle: String(b?.musicTitle || '').replace(/[<>]/g, '').slice(0, 120),
+          createdAtMillis: typeof b?.createdAtMillis === 'number' ? b.createdAtMillis : Date.now(),
+          privacy: 'public',
+          status: 'approved',
+        };
+
+        try {
+          const upstream = await fetch(`${targetOriginHost}/indexes/posts/documents?primaryKey=id`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminKey}`,
+            },
+            body: JSON.stringify([docPayload]),
+          });
+          const result: any = await upstream.json().catch(() => ({}));
+          return new Response(
+            JSON.stringify({ ok: upstream.ok, skipped: !upstream.ok, taskUid: result?.taskUid }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        } catch {
+          return new Response(JSON.stringify({ ok: false, skipped: true }), {
+            status: 200,
+            headers: JSON_HEADERS,
+          });
+        }
+      }
+
+      if (url.pathname === '/api/meilisearch/index-user' && request.method === 'POST') {
+        const projectId = env.FIREBASE_PROJECT_ID?.trim() || 'gen-lang-client-0936405543';
+        const verified = await verifyWorkerFirebaseToken(request.headers.get('authorization'), projectId);
+        if (!verified) {
+          return new Response(
+            JSON.stringify({ ok: false, error: 'Authentication required to index user.' }),
+            { status: 401, headers: JSON_HEADERS }
+          );
+        }
+
+        const rawHost = (
+          env.MEILISEARCH_HOST ||
+          env.VITE_MEILISEARCH_HOST ||
+          BUILD_MEILISEARCH_HOST ||
+          ''
+        )
+          .trim()
+          .replace(/\/+$/, '');
+        const adminKey = (
+          env.MEILISEARCH_ADMIN_KEY ||
+          env.MEILISEARCH_API_KEY ||
+          BUILD_MEILISEARCH_ADMIN_KEY ||
+          ''
+        ).trim();
+
+        if (!rawHost || !adminKey || rawHost.includes('YOUR_') || adminKey.includes('YOUR_')) {
+          return new Response(
+            JSON.stringify({ ok: false, skipped: true, reason: 'MEILISEARCH_ADMIN_KEY not configured.' }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        }
+
+        let targetOriginHost = '';
+        try {
+          const parsed = new URL(rawHost);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            throw new Error('Invalid protocol');
+          }
+          targetOriginHost = parsed.origin + parsed.pathname.replace(/\/+$/, '');
+        } catch {
+          return new Response(JSON.stringify({ ok: false, skipped: true }), {
+            status: 200,
+            headers: JSON_HEADERS,
+          });
+        }
+
+        const b: any = await request.json().catch(() => ({}));
+        const displayName = String(b?.displayName || b?.name || '')
+          .replace(/[<>]/g, '')
+          .trim()
+          .slice(0, 120);
+        if (!displayName) {
+          return new Response(JSON.stringify({ ok: false, error: 'Missing displayName.' }), {
+            status: 400,
+            headers: JSON_HEADERS,
+          });
+        }
+
+        const docPayload = {
+          id: verified.uid,
+          uid: verified.uid,
+          displayName,
+          name: displayName,
+          username: String(b?.username || '').replace(/[<>]/g, '').trim().slice(0, 80),
+          avatar: typeof b?.avatar === 'string' ? b.avatar.slice(0, 1000) : '',
+          bio: String(b?.bio || '').replace(/[<>]/g, '').trim().slice(0, 300),
+          location: String(b?.location || '').replace(/[<>]/g, '').trim().slice(0, 120),
+          verified: Boolean(b?.verified),
+          isCreator: Boolean(b?.isCreator),
+          allowFriendRequests: b?.allowFriendRequests !== false,
+          updatedAtMillis: Date.now(),
+        };
+
+        try {
+          const upstream = await fetch(`${targetOriginHost}/indexes/users/documents?primaryKey=id`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminKey}`,
+            },
+            body: JSON.stringify([docPayload]),
+          });
+          const result: any = await upstream.json().catch(() => ({}));
+          return new Response(
+            JSON.stringify({ ok: upstream.ok, skipped: !upstream.ok, taskUid: result?.taskUid }),
+            { status: 200, headers: JSON_HEADERS }
+          );
+        } catch {
+          return new Response(JSON.stringify({ ok: false, skipped: true }), {
+            status: 200,
+            headers: JSON_HEADERS,
+          });
+        }
       }
 
       return new Response(JSON.stringify({ ok: false, error: 'API route not found.' }), {

@@ -89,6 +89,18 @@ if (isCiBuild) {
     ''
   ).trim();
 
+  const meilisearchHost = (
+    process.env.MEILISEARCH_HOST ||
+    process.env.VITE_MEILISEARCH_HOST ||
+    ''
+  ).trim();
+
+  const meilisearchAdminKey = (
+    process.env.MEILISEARCH_ADMIN_KEY ||
+    process.env.MEILISEARCH_API_KEY ||
+    ''
+  ).trim();
+
   const targetPath = path.resolve(process.cwd(), 'worker', 'build-env.ts');
   const content = [
     '// Generated inside ephemeral CI build container for server-side Cloudflare Worker only.',
@@ -106,6 +118,8 @@ if (isCiBuild) {
     `export const BUILD_LIVEKIT_API_SECRET = ${JSON.stringify(livekitApiSecret)};`,
     `export const BUILD_LIVEKIT_URL = ${JSON.stringify(livekitUrl)};`,
     `export const BUILD_JAMENDO_CLIENT_ID = ${JSON.stringify(jamendoClientId)};`,
+    `export const BUILD_MEILISEARCH_HOST = ${JSON.stringify(meilisearchHost)};`,
+    `export const BUILD_MEILISEARCH_ADMIN_KEY = ${JSON.stringify(meilisearchAdminKey)};`,
     '',
   ].join('\n');
 

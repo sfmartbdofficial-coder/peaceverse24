@@ -66,6 +66,10 @@ import {
   deleteSupabaseVideoAndEdgeFunction,
 } from './lib/supabase';
 import {
+  searchMeilisearchWithSupabaseFallback,
+  indexPostInMeilisearch,
+} from './lib/meilisearch';
+import {
   auth,
   loginWithGoogle,
   consumeGoogleRedirectResult,
@@ -192,6 +196,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [liveResetTick, setLiveResetTick] = useState(0);
   const [userSearchResults, setUserSearchResults] = useState<SearchedUserProfile[]>([]);
+  const [postSearchResults, setPostSearchResults] = useState<PostItem[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
   const [sentFriendRequests, setSentFriendRequests] = useState<Record<string, boolean>>(() =>
     readSentFriendRequestsStore()
@@ -1948,6 +1953,12 @@ export default function App() {
           ? [saveSupabaseVideoAndNotify(sanitizedPost, firebaseUser?.uid || userProfile.id)]
           : []),
         createRealtimePost(sanitizedPost),
+        firebaseUser
+          ? firebaseUser
+              .getIdToken()
+              .then((tok) => indexPostInMeilisearch(sanitizedPost, tok))
+              .catch(() => false)
+          : Promise.resolve(false),
       ]);
       const dbMaxWait = new Promise<void>((resolve) => window.setTimeout(resolve, 2200));
       const minVisualDelay = new Promise<void>((resolve) => window.setTimeout(resolve, 1250));
@@ -2029,6 +2040,12 @@ export default function App() {
           ? [saveSupabaseVideoAndNotify(taggedReel, resolvedOwnerUid)]
           : []),
         createRealtimePost(taggedReel),
+        firebaseUser
+          ? firebaseUser
+              .getIdToken()
+              .then((tok) => indexPostInMeilisearch(taggedReel, tok))
+              .catch(() => false)
+          : Promise.resolve(false),
       ]);
     } catch (err) {
       console.warn('Reel persistence sync notice:', err);
@@ -2271,21 +2288,30 @@ export default function App() {
 
   const latestSearchSeqRef = React.useRef(0);
 
-  // Debounced YouTube channel / creator search
+  // Debounced Meilisearch (users + posts) search with automatic Supabase & Firestore fallback
   const runUserSearch = React.useCallback(async (rawQuery: string, forceRefresh = false) => {
     const trimmed = rawQuery.trim();
     const seq = ++latestSearchSeqRef.current;
     if (!trimmed) {
       setUserSearchResults([]);
+      setPostSearchResults([]);
       setIsSearchingUsers(false);
       return;
     }
 
     setIsSearchingUsers(true);
     try {
-      const matchedUsers = await searchUsersFromFirestore(trimmed, forceRefresh);
+      const meiliRes = await searchMeilisearchWithSupabaseFallback(trimmed);
       if (latestSearchSeqRef.current !== seq) return;
-      setUserSearchResults(matchedUsers);
+
+      let finalUsers = meiliRes.users;
+      if (finalUsers.length === 0) {
+        finalUsers = await searchUsersFromFirestore(trimmed, forceRefresh);
+        if (latestSearchSeqRef.current !== seq) return;
+      }
+
+      setUserSearchResults(finalUsers);
+      setPostSearchResults(meiliRes.posts);
     } finally {
       if (latestSearchSeqRef.current === seq) {
         setIsSearchingUsers(false);
@@ -2298,6 +2324,7 @@ export default function App() {
     if (!trimmed) {
       latestSearchSeqRef.current += 1;
       setUserSearchResults([]);
+      setPostSearchResults([]);
       setIsSearchingUsers(false);
       return;
     }
@@ -3021,7 +3048,12 @@ export default function App() {
             currentUserId={firebaseUser?.uid || effectiveProfile.id}
             currentUserName={effectiveProfile.name}
             searchQuery={searchQuery}
+            searchedUsers={userSearchResults}
+            searchedPosts={postSearchResults}
+            isSearching={isSearchingUsers}
             blockedCreatorIds={blockedCreatorIds}
+            onOpenUserProfile={openSearchedUserProfile}
+            onClearSearch={() => setSearchQuery('')}
             followsTick={followsTick}
             onToggleSubscribe={handleToggleSubscribeCreator}
             onWatchVideo={(p) => setWatchingVideoPost(p)}

@@ -61,6 +61,7 @@ import {
 } from '../types';
 import { LEGACY_DUMMY_POST_IDS, LEGACY_DUMMY_USER_IDS } from '../data/dummyCommunity';
 import { syncSupabaseProfile, fetchSupabaseProfiles } from './supabase';
+import { indexUserInMeilisearch } from './meilisearch';
 import {
   getEnvApiKey,
   emitApiKeyEnvWarning,
@@ -1864,6 +1865,21 @@ export async function registerWithEmail(
         username: generatedUsername,
         avatar: trimOversizedImageForFirestore(resolvedAvatar),
       }),
+      res.user
+        .getIdToken()
+        .then((tok) =>
+          indexUserInMeilisearch(
+            {
+              id: res.user.uid,
+              displayName: cleanName,
+              username: generatedUsername,
+              avatar: trimOversizedImageForFirestore(resolvedAvatar),
+              allowFriendRequests: true,
+            },
+            tok
+          )
+        )
+        .catch(() => false),
     ]);
 
     await sendEmailVerification(res.user).catch(() => {});
@@ -2055,6 +2071,27 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
           bio: sanitizeInput(profile.bio || '', 300),
           location: sanitizeInput(profile.location || '', 120),
         }),
+        auth.currentUser
+          ? auth.currentUser
+              .getIdToken()
+              .then((tok) =>
+                indexUserInMeilisearch(
+                  {
+                    id: targetId,
+                    displayName: cleanName,
+                    username: resolvedUsername,
+                    avatar: safeAvatarForDoc || undefined,
+                    bio: sanitizeInput(profile.bio || '', 300),
+                    location: sanitizeInput(profile.location || '', 120),
+                    verified: Boolean(profile.verified),
+                    isCreator: Boolean(profile.isCreator),
+                    allowFriendRequests: profile.isCreator !== true,
+                  },
+                  tok
+                )
+              )
+              .catch(() => false)
+          : Promise.resolve(false),
       ]);
     }
     return true;
@@ -2776,6 +2813,25 @@ export async function syncUserDirectoryProfile(
       bio: resolvedBio,
       location: resolvedLocation,
     }),
+    auth.currentUser && auth.currentUser.uid === uid
+      ? auth.currentUser
+          .getIdToken()
+          .then((tok) =>
+            indexUserInMeilisearch(
+              {
+                id: uid,
+                displayName: finalName,
+                username: derivedUsername,
+                avatar: safeAvatar,
+                bio: resolvedBio,
+                location: resolvedLocation,
+                allowFriendRequests: extra?.allowFriendRequests ?? true,
+              },
+              tok
+            )
+          )
+          .catch(() => false)
+      : Promise.resolve(false),
   ]);
 }
 
