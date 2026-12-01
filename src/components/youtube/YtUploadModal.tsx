@@ -407,9 +407,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 <Radio className="w-6 h-6" />
               </span>
               <div>
-                <p className="text-sm font-extrabold text-zinc-950">Go Live (6-Seat Peace Room)</p>
+                <p className="text-sm font-extrabold text-zinc-950">Go Live (Solo or 6-Seat Group)</p>
                 <p className="text-xs text-zinc-600 mt-0.5">
-                  1 Big Host + 5 Guests · Live Chat, Gifts &amp; 5-min Halal PK (18+ NID required)
+                  একক লাইভ অথবা ৬ জন মিলে লাইভ · Live Chat, Coin Gifts &amp; PK
                 </p>
               </div>
             </button>

@@ -443,6 +443,7 @@ export interface PeaceLiveRoom {
   coverImage?: string;
   isLive: boolean;
   status?: 'live' | 'ended';
+  roomFormat?: 'solo' | 'group';
   viewersCount: number;
   totalBeans: number;
   seats: PeaceLiveSeat[];

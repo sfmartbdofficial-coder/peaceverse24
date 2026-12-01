@@ -1344,7 +1344,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                 NID Verification (18+ for Peace Live)
               </h3>
               <p className="text-xs text-zinc-500">
-                Required to host 6-Seat Peace Live rooms &amp; receive creator Beans.
+                Optional for creator verification badge &amp; Beans cashout. Solo &amp; 6-Seat Live work immediately without NID.
               </p>
             </div>
             <span
