@@ -71,7 +71,7 @@ const DEFAULT_VAULT: WorkerAdminVault = {
 };
 
 let workerMemVault: WorkerAdminVault | null = null;
-const WORKER_RUNTIME_SECRET = crypto.randomUUID() + '-' + crypto.randomUUID();
+let workerRuntimeSecret: string | null = null;
 const VAULT_R2_KEY = '_admin/vault-v1.json';
 
 function toB64Url(bytes: Uint8Array): string {
@@ -167,12 +167,15 @@ async function hashPasswordPbkdf2(password: string, saltHex?: string): Promise<{
 }
 
 function getSecret(env: any): string {
-  return (
+  const configured =
     env?.ADMIN_SESSION_SECRET?.trim() ||
     env?.OTP_SIGNING_SECRET?.trim() ||
-    env?.GEMINI_API_KEY?.trim() ||
-    WORKER_RUNTIME_SECRET
-  );
+    env?.GEMINI_API_KEY?.trim();
+  if (configured) return configured;
+  if (!workerRuntimeSecret) {
+    workerRuntimeSecret = crypto.randomUUID() + '-' + crypto.randomUUID();
+  }
+  return workerRuntimeSecret;
 }
 
 async function encryptWorkerSecret(plain: string, env: any): Promise<string> {
