@@ -71,6 +71,8 @@ interface YtPeaceLiveViewProps {
   blockedCreatorIds: string[];
   followsTick?: number;
   resetToListTick?: number;
+  requestedFormat?: 'solo' | 'group' | null;
+  launchModalTick?: number;
   onDeductCoinsAndAwardBeans: (
     coins: number,
     isHostRecipient: boolean
@@ -216,6 +218,8 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
   blockedCreatorIds,
   followsTick,
   resetToListTick = 0,
+  requestedFormat = null,
+  launchModalTick = 0,
   onDeductCoinsAndAwardBeans,
   onOpenWallet,
   onOpenHostWallet,
@@ -341,6 +345,15 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
       setPendingSeatIndex(null);
     }
   }, [resetToListTick]);
+
+  // Direct launch from + Create modal (Single Live or 6-Seat Group Live)
+  useEffect(() => {
+    if (launchModalTick > 0 && requestedFormat) {
+      setViewMode('list');
+      setNewRoomFormat(requestedFormat);
+      setShowGoLiveModal(true);
+    }
+  }, [launchModalTick, requestedFormat]);
 
   // Subscribe to Firestore Live Rooms
   useEffect(() => {

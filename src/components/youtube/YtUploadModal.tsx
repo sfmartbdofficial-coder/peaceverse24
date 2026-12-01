@@ -16,6 +16,7 @@ import {
   Pause,
   Volume2,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 import { BackgroundMusicTrack, PostItem, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
@@ -29,7 +30,7 @@ interface YtUploadModalProps {
   userProfile: UserProfile;
   onClose: () => void;
   onPostCreated: (post: PostItem) => Promise<void> | void;
-  onSelectGoLive: () => void;
+  onSelectGoLive: (mode?: 'solo' | 'group') => void;
 }
 
 const CATEGORY_MAP: Record<string, PostItem['category']> = {
@@ -399,17 +400,36 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
               type="button"
               onClick={() => {
                 onClose();
-                onSelectGoLive();
+                onSelectGoLive('solo');
+              }}
+              className="w-full p-4 rounded-2xl border border-red-200 bg-red-50/50 hover:bg-red-50 flex items-center gap-4 text-left transition-all cursor-pointer"
+            >
+              <span className="w-12 h-12 rounded-2xl bg-[#DC2626] text-white flex items-center justify-center shrink-0">
+                <Radio className="w-6 h-6" />
+              </span>
+              <div>
+                <p className="text-sm font-extrabold text-zinc-950">Single Live (একক লাইভ)</p>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  এককভাবে লাইভ করুন · Live Chat, Likes &amp; Coin Gifts
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onSelectGoLive('group');
               }}
               className="w-full p-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50 flex items-center gap-4 text-left transition-all cursor-pointer"
             >
               <span className="w-12 h-12 rounded-2xl bg-[#16A34A] text-white flex items-center justify-center shrink-0">
-                <Radio className="w-6 h-6" />
+                <Users className="w-6 h-6" />
               </span>
               <div>
-                <p className="text-sm font-extrabold text-zinc-950">Go Live (Solo or 6-Seat Group)</p>
+                <p className="text-sm font-extrabold text-zinc-950">Group Live (৬ জন গ্রুপ লাইভ)</p>
                 <p className="text-xs text-zinc-600 mt-0.5">
-                  একক লাইভ অথবা ৬ জন মিলে লাইভ · Live Chat, Coin Gifts &amp; PK
+                  ৫–৬ জন একসাথে ভিডিও + অডিও · Coin Gifts &amp; PK Battle
                 </p>
               </div>
             </button>

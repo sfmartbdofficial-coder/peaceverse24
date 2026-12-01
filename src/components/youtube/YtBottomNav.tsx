@@ -1,33 +1,40 @@
 import React from 'react';
-import { Home, Plus, Radio } from 'lucide-react';
+import { Home, Plus, Radio, User } from 'lucide-react';
 
 interface YtBottomNavProps {
   activeTab: 'home' | 'shorts' | 'live' | 'profile';
   liveRoomsCount?: number;
+  userAvatar?: string;
+  userName?: string;
   onSelectHome: () => void;
   onOpenCreate: () => void;
   onSelectLive: () => void;
+  onSelectProfile: () => void;
 }
 
 /**
- * STRICTLY 3 BUTTONS Bottom Navigation:
+ * 4-BUTTON Bottom Navigation:
  * 1. Home - Video Feed
- * 2. + (Center Big Button) - Upload Video / Go Live
+ * 2. + (Center Big Button) - Upload Video / Peace Short / Single Live / Group Live
  * 3. Live - Peace Live Rooms
+ * 4. Profile - Channel & Studio (moved from top-right to bottom-right)
  */
 export const YtBottomNav: React.FC<YtBottomNavProps> = ({
   activeTab,
   liveRoomsCount = 0,
+  userAvatar,
+  userName = 'Profile',
   onSelectHome,
   onOpenCreate,
   onSelectLive,
+  onSelectProfile,
 }) => {
   return (
     <nav
       aria-label="Primary Navigation"
       className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="max-w-xl mx-auto h-16 px-6 grid grid-cols-3 items-center">
+      <div className="max-w-xl mx-auto h-16 px-3 grid grid-cols-4 items-center">
         {/* 1. Home */}
         <button
           type="button"
@@ -40,7 +47,7 @@ export const YtBottomNav: React.FC<YtBottomNavProps> = ({
           <span className="text-[11px] font-bold leading-none">Home</span>
         </button>
 
-        {/* 2. Center Big + Button */}
+        {/* 2. Big + Create Button */}
         <div className="flex items-center justify-center">
           <button
             type="button"
@@ -69,6 +76,33 @@ export const YtBottomNav: React.FC<YtBottomNavProps> = ({
             )}
           </div>
           <span className="text-[11px] font-bold leading-none">Live</span>
+        </button>
+
+        {/* 4. Profile (Bottom Right) */}
+        <button
+          type="button"
+          onClick={onSelectProfile}
+          aria-label="Your Channel & Profile"
+          className={`flex flex-col items-center justify-center gap-0.5 h-12 cursor-pointer transition-colors ${
+            activeTab === 'profile' ? 'text-[#16A34A]' : 'text-zinc-600 hover:text-zinc-950'
+          }`}
+        >
+          {userAvatar ? (
+            <span
+              className={`w-6 h-6 rounded-full overflow-hidden border-2 transition-colors ${
+                activeTab === 'profile' ? 'border-[#16A34A]' : 'border-zinc-300'
+              }`}
+            >
+              <img
+                src={userAvatar}
+                alt={userName}
+                className="w-full h-full object-cover"
+              />
+            </span>
+          ) : (
+            <User className="w-6 h-6" strokeWidth={activeTab === 'profile' ? 2.4 : 2} />
+          )}
+          <span className="text-[11px] font-bold leading-none">Profile</span>
         </button>
       </div>
     </nav>

@@ -195,6 +195,8 @@ export default function App() {
   }, [currentTab]);
   const [searchQuery, setSearchQuery] = useState('');
   const [liveResetTick, setLiveResetTick] = useState(0);
+  const [liveRequestedFormat, setLiveRequestedFormat] = useState<'solo' | 'group' | null>(null);
+  const [liveLaunchTick, setLiveLaunchTick] = useState(0);
   const [userSearchResults, setUserSearchResults] = useState<SearchedUserProfile[]>([]);
   const [postSearchResults, setPostSearchResults] = useState<PostItem[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
@@ -2963,6 +2965,8 @@ export default function App() {
             blockedCreatorIds={blockedCreatorIds}
             followsTick={followsTick}
             resetToListTick={liveResetTick}
+            requestedFormat={liveRequestedFormat}
+            launchModalTick={liveLaunchTick}
             onDeductCoinsAndAwardBeans={(coins, isHost) =>
               handleSendPeaceGiftAmount(coins, isHost)
             }
@@ -3089,20 +3093,26 @@ export default function App() {
         )}
       </main>
 
-      {/* 3. STRICTLY 3 BUTTONS Bottom Navigation: Home | + | Live */}
+      {/* 3. 4-BUTTON Bottom Navigation: Home | + | Live | Profile */}
       {!isShortsTab && (
         <YtBottomNav
           activeTab={navActiveTab}
+          userAvatar={effectiveProfile.avatar}
+          userName={effectiveProfile.name}
           onSelectHome={() => navigateToTab('home')}
           onOpenCreate={() => openCreateOrUpload('choose')}
           onSelectLive={() => {
             setLiveResetTick((t) => t + 1);
             navigateToTab('live');
           }}
+          onSelectProfile={() => {
+            setStudioTab('videos');
+            navigateToTab('profile');
+          }}
         />
       )}
 
-      {/* 4. Easy Upload Modal (Video / Peace Short 15s-3m / Go Live) */}
+      {/* 4. Easy Upload Modal (Video / Peace Short 15s-3m / Single Live / Group Live) */}
       <YtUploadModal
         isOpen={showYtUpload}
         initialMode={ytUploadMode}
@@ -3118,8 +3128,10 @@ export default function App() {
             navigateToTab('home');
           }
         }}
-        onSelectGoLive={() => {
+        onSelectGoLive={(mode) => {
           setShowYtUpload(false);
+          setLiveRequestedFormat(mode || 'solo');
+          setLiveLaunchTick((t) => t + 1);
           navigateToTab('live');
         }}
       />

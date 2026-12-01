@@ -16,7 +16,7 @@ interface YtTopHeaderProps {
   onOpenShorts: () => void;
   isShortsActive?: boolean;
   onOpenWallet: () => void;
-  onOpenProfile: () => void;
+  onOpenProfile?: () => void;
   onOpenAuth?: () => void;
   onContinueWithGoogle?: () => void;
   onOpenCreateChannel?: () => void;
@@ -37,7 +37,6 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   onOpenShorts,
   isShortsActive,
   onOpenWallet,
-  onOpenProfile,
   onOpenAuth,
   onContinueWithGoogle,
   onOpenCreateChannel,
@@ -185,20 +184,6 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                   <span>Upload</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={onOpenProfile}
-                className="w-9 h-9 rounded-full overflow-hidden border-2 border-[#16A34A]/40 hover:border-[#16A34A] transition-colors cursor-pointer shrink-0"
-                aria-label="Your Channel & Account"
-                title={userProfile.email ? `${userProfile.name} (${userProfile.email})` : 'Account & Studio'}
-              >
-                <img
-                  src={userProfile.avatar}
-                  alt={userProfile.name}
-                  className="w-full h-full object-cover"
-                />
-              </button>
             </div>
           </>
         ) : (
