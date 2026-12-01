@@ -25,6 +25,7 @@ import {
   initializeAuth,
   indexedDBLocalPersistence,
   browserLocalPersistence,
+  browserPopupRedirectResolver,
   setPersistence,
   signInWithPopup,
   signInWithRedirect,
@@ -159,6 +160,7 @@ export const auth = (() => {
   try {
     return initializeAuth(app, {
       persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
     return getAuth(app);
@@ -1670,7 +1672,7 @@ function syncSignedInGoogleDirectory(user: FirebaseUser) {
 export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
   if (typeof window === 'undefined' || !resolvedFirebaseConfig.apiKey) return null;
   try {
-    const result = await getRedirectResult(auth);
+    const result = await getRedirectResult(auth, browserPopupRedirectResolver);
     if (result?.user) {
       syncSignedInGoogleDirectory(result.user);
       return result.user;
@@ -1708,7 +1710,7 @@ export async function loginWithGoogle(): Promise<FirebaseUser | null> {
   try {
     await ensurePersistentAuthSession();
     const provider = new GoogleAuthProvider();
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     if (result.user) {
       syncSignedInGoogleDirectory(result.user);
     }
@@ -1724,7 +1726,7 @@ export async function loginWithGoogle(): Promise<FirebaseUser | null> {
     })();
     if ((code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') && isTopLevelWindow) {
       const provider = new GoogleAuthProvider();
-      await signInWithRedirect(auth, provider);
+      await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
       return null;
     }
     console.error('Google Sign-In Error:', err);
@@ -4534,7 +4536,7 @@ async function reauthenticateCurrentUserIfNeeded(password?: string): Promise<voi
     }
   } else if ((user.providerData || []).some((p) => p?.providerId === 'google.com')) {
     try {
-      await reauthenticateWithPopup(user, new GoogleAuthProvider());
+      await reauthenticateWithPopup(user, new GoogleAuthProvider(), browserPopupRedirectResolver);
     } catch (err: any) {
       if (err?.code === 'auth/popup-closed-by-user') {
         throw new Error('পরিচয় যাচাই পপআপ বন্ধ করা হয়েছে।');
