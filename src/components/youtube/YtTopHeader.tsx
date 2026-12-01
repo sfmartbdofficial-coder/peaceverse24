@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, X, Film, Coins, Tv, Plus, Download } from 'lucide-react';
+import { Search, X, Coins, Tv, Plus, Download, Settings } from 'lucide-react';
 import { Peaceverse24Logo } from './Peaceverse24Logo';
 import { UserProfile } from '../../types';
 
@@ -13,10 +13,11 @@ interface YtTopHeaderProps {
   onSearchChange: (q: string) => void;
   onSearchSubmit?: () => void;
   onLogoClick: () => void;
-  onOpenShorts: () => void;
+  onOpenShorts?: () => void;
   isShortsActive?: boolean;
   onOpenWallet: () => void;
   onOpenProfile?: () => void;
+  onOpenSettings?: () => void;
   onOpenAuth?: () => void;
   onContinueWithGoogle?: () => void;
   onOpenCreateChannel?: () => void;
@@ -28,17 +29,13 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   userProfile,
   isAuthenticated = false,
   hasChannel = false,
-  googleLoginBusy = false,
   isAppInstalled = false,
   searchQuery,
   onSearchChange,
   onSearchSubmit,
   onLogoClick,
-  onOpenShorts,
-  isShortsActive,
   onOpenWallet,
-  onOpenAuth,
-  onContinueWithGoogle,
+  onOpenSettings,
   onOpenCreateChannel,
   onOpenUpload,
   onInstallApp,
@@ -91,30 +88,15 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 <Search className="w-5 h-5" />
               </button>
 
-              <button
-                type="button"
-                onClick={onOpenShorts}
-                className={`h-9 px-2.5 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                  isShortsActive
-                    ? 'bg-[#DC2626] text-white'
-                    : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-800'
-                }`}
-                aria-label="Peace Shorts"
-              >
-                <Film className="w-3.5 h-3.5" />
-                <span className={isAuthenticated ? '' : 'hidden md:inline'}>Shorts</span>
-              </button>
-
               {!isAppInstalled && onInstallApp && (
                 <button
                   type="button"
                   onClick={onInstallApp}
-                  className="h-9 px-2.5 sm:px-3 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#15803D] text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  aria-label="অ্যাপ ইন্সটল করুন"
+                  className="w-9 h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#15803D] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  aria-label="Install App"
                   title="Peaceverse24 অ্যাপ ইন্সটল করুন"
                 >
-                  <Download className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>ইন্সটল</span>
+                  <Download className="w-4 h-4 stroke-[2.4]" />
                 </button>
               )}
 
@@ -130,42 +112,7 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 </button>
               )}
 
-              {!isAuthenticated ? (
-                <button
-                  type="button"
-                  disabled={googleLoginBusy}
-                  onClick={() => {
-                    if (onContinueWithGoogle) {
-                      onContinueWithGoogle();
-                    } else {
-                      onOpenAuth?.();
-                    }
-                  }}
-                  className="h-9 px-2.5 sm:px-3.5 rounded-full bg-white hover:bg-zinc-50 border border-zinc-300 shadow-xs text-zinc-900 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-                >
-                  <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" viewBox="0 0 24 24">
-                    <path
-                      fill="#4285F4"
-                      d="M22.56 12.25c0-.7-.06-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                    />
-                  </svg>
-                  <span className="whitespace-nowrap">
-                    {googleLoginBusy ? 'Connecting...' : 'Continue with Google'}
-                  </span>
-                </button>
-              ) : !hasChannel ? (
+              {isAuthenticated && (!hasChannel ? (
                 <button
                   type="button"
                   onClick={onOpenCreateChannel}
@@ -182,6 +129,18 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Upload</span>
+                </button>
+              ))}
+
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
+                  aria-label="Settings"
+                  title="Settings"
+                >
+                  <Settings className="w-5 h-5" />
                 </button>
               )}
             </div>

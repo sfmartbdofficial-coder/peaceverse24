@@ -364,9 +364,8 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
                 <Film className="w-4 h-4" />
               </span>
               <h2 className="text-base font-extrabold text-zinc-950 tracking-tight">
-                Peace Shorts
+                Shorts
               </h2>
-              <span className="text-[11px] font-semibold text-zinc-500">15s - 3m</span>
             </div>
             <button
               type="button"

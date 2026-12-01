@@ -2915,6 +2915,10 @@ export default function App() {
             setStudioTab('videos');
             navigateToTab('profile');
           }}
+          onOpenSettings={() => {
+            setStudioTab('settings');
+            navigateToTab('profile');
+          }}
           onOpenAuth={() => {
             setAuthModalInitialShowEmail(false);
             setShowAuthModal(true);

@@ -25,6 +25,11 @@ import {
   Music,
   Pause,
   Volume2,
+  BarChart3,
+  Eye,
+  Heart,
+  MessageCircle,
+  LayoutDashboard,
 } from 'lucide-react';
 import { BackgroundMusicTrack, PostItem, UserProfile, NidVerificationData } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
@@ -120,6 +125,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 }) => {
   const { currentLang, setLanguage } = useLanguage();
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
+  const [showStudioAnalytics, setShowStudioAnalytics] = useState(false);
 
   // Edit Channel state (YouTube-style: ONLY Email ID + Your Channel, NO Pages)
   const buildSlugHandle = (raw?: string, fallbackName?: string) => {
@@ -633,16 +639,17 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {hasChannel && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('upload')}
-                className="h-10 px-4 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Create Video</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab('upload');
+              }}
+              className="h-10 px-4 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Create Video</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -801,31 +808,50 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
       </div>
 
-      {/* Studio Tabs (Full Creator Studio inside Channel Owner Profile) */}
+      {/* Top Profile Tabs: Creator Studio (Full YouTube Studio Hub) | Report & Block | Settings */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         {(
           [
-            ...(hasChannel
-              ? [
-                  { id: 'upload' as StudioTab, label: 'Upload / Create Video', icon: Upload },
-                  { id: 'videos' as StudioTab, label: 'My Videos', icon: Video },
-                  { id: 'wallet' as StudioTab, label: 'Coins & Beans', icon: Coins },
-                  { id: 'nid' as StudioTab, label: 'NID 18+ Live', icon: ShieldCheck },
-                ]
-              : [{ id: 'videos' as StudioTab, label: 'Creator Studio', icon: Video }]),
-            { id: 'safety' as StudioTab, label: 'Report & Block', icon: Ban },
-            { id: 'settings' as StudioTab, label: 'Settings', icon: Settings },
-          ] as Array<{ id: StudioTab; label: string; icon: React.ComponentType<{ className?: string }> }>
+            {
+              id: 'videos' as StudioTab,
+              label: 'Creator Studio',
+              icon: LayoutDashboard,
+              isActive:
+                activeTab === 'videos' ||
+                activeTab === 'upload' ||
+                activeTab === 'wallet' ||
+                activeTab === 'nid',
+            },
+            {
+              id: 'safety' as StudioTab,
+              label: 'Report & Block',
+              icon: Ban,
+              isActive: activeTab === 'safety',
+            },
+            {
+              id: 'settings' as StudioTab,
+              label: 'Settings',
+              icon: Settings,
+              isActive: activeTab === 'settings',
+            },
+          ] as Array<{
+            id: StudioTab;
+            label: string;
+            icon: React.ComponentType<{ className?: string }>;
+            isActive: boolean;
+          }>
         ).map((t) => {
           const Icon = t.icon;
-          const active = activeTab === t.id;
           return (
             <button
-              key={t.id}
+              key={t.label}
               type="button"
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab(t.id);
+              }}
               className={`h-10 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                active
+                t.isActive
                   ? 'bg-zinc-950 text-white'
                   : 'bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50'
               }`}
@@ -837,9 +863,206 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         })}
       </div>
 
+      {/* ALL YOUTUBE STUDIO OPTIONS GRID (Shown whenever Creator Studio is selected) */}
+      {activeTab !== 'safety' && activeTab !== 'settings' && (
+        <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-[#DC2626] text-white flex items-center justify-center shrink-0">
+                <LayoutDashboard className="w-4 h-4" />
+              </span>
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                  Peaceverse24 Creator Studio
+                </h2>
+                <p className="text-[11px] text-zinc-500">
+                  All YouTube Studio tools in one place · Upload, Content, Analytics, Earn &amp; Live
+                </p>
+              </div>
+            </div>
+            {!hasChannel && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isAuthenticated) onOpenAuth?.();
+                  else onOpenCreateChannel?.();
+                }}
+                className="h-9 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
+              >
+                {isAuthenticated ? 'Create Channel' : 'Sign In / Create Channel'}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab('upload');
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                activeTab === 'upload'
+                  ? 'bg-red-50 border-[#DC2626] ring-1 ring-[#DC2626]'
+                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
+              }`}
+            >
+              <Upload className="w-4 h-4 text-[#DC2626] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Upload Video</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Video &amp; Shorts</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab('videos');
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                activeTab === 'videos' && !showStudioAnalytics
+                  ? 'bg-zinc-950 text-white border-zinc-950'
+                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300 text-zinc-950'
+              }`}
+            >
+              <Video
+                className={`w-4 h-4 mb-1.5 ${
+                  activeTab === 'videos' && !showStudioAnalytics ? 'text-white' : 'text-zinc-800'
+                }`}
+              />
+              <p className="text-xs font-extrabold">Content</p>
+              <p
+                className={`text-[10px] mt-0.5 ${
+                  activeTab === 'videos' && !showStudioAnalytics ? 'text-zinc-300' : 'text-zinc-500'
+                }`}
+              >
+                My Videos ({myPosts.length})
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('videos');
+                setShowStudioAnalytics(true);
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                activeTab === 'videos' && showStudioAnalytics
+                  ? 'bg-emerald-50 border-[#16A34A] ring-1 ring-[#16A34A]'
+                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Analytics</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">{totalViews.toLocaleString()} Views</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab('wallet');
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                activeTab === 'wallet'
+                  ? 'bg-emerald-50 border-[#16A34A] ring-1 ring-[#16A34A]'
+                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
+              }`}
+            >
+              <Coins className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Monetization</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Coins &amp; 60% Beans</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab('upload');
+                setShowStockLibrary(true);
+              }}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#16A34A] text-left transition-all cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Stock Library</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Halal Thumbnails</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab('upload');
+                setShowMusicPicker(true);
+              }}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#16A34A] text-left transition-all cursor-pointer"
+            >
+              <Music className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Audio / Music</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Jamendo Library</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onGoLive) onGoLive();
+              }}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#DC2626] text-left transition-all cursor-pointer"
+            >
+              <Radio className="w-4 h-4 text-[#DC2626] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Go Live</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Solo &amp; 6-Seat</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!isAuthenticated) {
+                  onOpenAuth?.();
+                  return;
+                }
+                setIsEditingChannel(true);
+                setChannelMsg(null);
+              }}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-left transition-all cursor-pointer"
+            >
+              <Pencil className="w-4 h-4 text-zinc-700 mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Customization</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Channel &amp; Bio</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowStudioAnalytics(false);
+                setActiveTab('nid');
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer col-span-2 sm:col-span-4 flex items-center justify-between ${
+                activeTab === 'nid'
+                  ? 'bg-emerald-50 border-[#16A34A] ring-1 ring-[#16A34A]'
+                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
+                <div>
+                  <p className="text-xs font-extrabold text-zinc-950">
+                    Creator Verification (18+ NID Badge)
+                  </p>
+                  <p className="text-[10px] text-zinc-500">
+                    Optional verification for creator payout &amp; verified badge
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold text-[#16A34A]">
+                {isVerified ? 'Verified' : 'Open'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* TAB 0: Creator Studio > Upload / Create Video (with Right Sidebar Stock Library) */}
       {activeTab === 'upload' && (
-        hasChannel ? (
           <div className="flex flex-col lg:flex-row gap-4 items-start">
             <form
               onSubmit={handleStudioPublish}
@@ -1209,39 +1432,80 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               </div>
             </aside>
           </div>
-        ) : (
-          <div className="bg-white border border-zinc-200 rounded-2xl p-8 text-center space-y-3">
-            <Video className="w-9 h-9 text-[#16A34A] mx-auto" />
-            <h3 className="text-base font-extrabold text-zinc-950">
-              চ্যানেল খুললে Creator Studio আনলক হবে
-            </h3>
-            <p className="text-xs text-zinc-600 max-w-md mx-auto">
-              যারা চ্যানেল খুলবেন তাদের চ্যানেলের প্রোফাইলের ভেতরেই Creator Studio ও Stock Library থাকবে।
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                if (!isAuthenticated) onOpenAuth?.();
-                else onOpenCreateChannel?.();
-              }}
-              className="h-10 px-5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
-            >
-              {isAuthenticated ? 'Create Channel' : 'Sign In & Create Channel'}
-            </button>
-          </div>
-        )
       )}
 
-      {/* TAB 1: My Videos */}
+      {/* TAB 1: My Videos & Analytics */}
       {activeTab === 'videos' && (
-        <div className="space-y-3">
+        <div className="space-y-4">
+          {showStudioAnalytics && (
+            <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-[#16A34A]" />
+                  <h3 className="text-base font-extrabold text-zinc-950">Channel Analytics</h3>
+                </div>
+                <span className="text-[11px] font-bold text-zinc-500">All-time summary</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="p-3.5 rounded-2xl bg-zinc-50 border border-zinc-200">
+                  <div className="flex items-center gap-1.5 text-zinc-500 text-[11px] font-bold">
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Total Views</span>
+                  </div>
+                  <p className="text-lg font-extrabold text-zinc-950 mt-1">
+                    {totalViews.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-zinc-50 border border-zinc-200">
+                  <div className="flex items-center gap-1.5 text-zinc-500 text-[11px] font-bold">
+                    <Heart className="w-3.5 h-3.5 text-[#DC2626]" />
+                    <span>Total Likes</span>
+                  </div>
+                  <p className="text-lg font-extrabold text-zinc-950 mt-1">
+                    {myPosts
+                      .reduce((sum, p) => sum + (p.reactions?.total || 0), 0)
+                      .toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-zinc-50 border border-zinc-200">
+                  <div className="flex items-center gap-1.5 text-zinc-500 text-[11px] font-bold">
+                    <MessageCircle className="w-3.5 h-3.5 text-[#16A34A]" />
+                    <span>Comments</span>
+                  </div>
+                  <p className="text-lg font-extrabold text-zinc-950 mt-1">
+                    {myPosts
+                      .reduce((sum, p) => sum + (p.comments?.length || 0), 0)
+                      .toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+                  <div className="flex items-center gap-1.5 text-[#16A34A] text-[11px] font-bold">
+                    <Coins className="w-3.5 h-3.5" />
+                    <span>Creator Beans</span>
+                  </div>
+                  <p className="text-lg font-extrabold text-zinc-950 mt-1">
+                    {(userProfile.beansBalance ?? userProfile.earnedCoins ?? 0).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {myPosts.length === 0 ? (
-            <div className="bg-white border border-zinc-200 rounded-2xl p-10 text-center space-y-2">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-10 text-center space-y-3">
               <Video className="w-8 h-8 text-zinc-400 mx-auto" />
               <p className="text-sm font-extrabold text-zinc-900">No uploaded videos yet</p>
               <p className="text-xs text-zinc-500">
-                Press the center + button at the bottom to upload a Video or Peace Short.
+                Use Upload Video above or the center + button at the bottom to publish a Video or Peace Short.
               </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('upload')}
+                className="h-10 px-5 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload Video Now</span>
+              </button>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
