@@ -37,6 +37,10 @@ import { YtGiftModal } from './components/youtube/YtGiftModal';
 import { YtWalletModal } from './components/youtube/YtWalletModal';
 import { YtReportBlockModal } from './components/youtube/YtReportBlockModal';
 import { YtShareModal, ShareTargetPayload } from './components/youtube/YtShareModal';
+import {
+  fetchMonetizationConfig,
+  injectWebMonetizationScripts,
+} from './components/ads/PeaceAdSlot';
 import { isShortDurationPost } from './utils/videoDuration';
 import { SHOWCASE_VIDEOS } from './data/youtubeShowcase';
 import { PeaceGift, calculateGiftSplit } from './data/peaceGifts';
@@ -510,7 +514,7 @@ export default function App() {
   // Golden Gift & Wallet state
   const [selectedGiftPost, setSelectedGiftPost] = useState<PostItem | null>(null);
   const [showGoldenWallet, setShowGoldenWallet] = useState(false);
-  const [walletInitialTab, setWalletInitialTab] = useState<'buy' | 'withdraw'>('buy');
+  const [walletInitialTab, setWalletInitialTab] = useState<'buy' | 'premium' | 'withdraw'>('buy');
   const [cashoutRequests, setCashoutRequests] = useState<GoldenCashoutRequest[]>(() => {
     try {
       const saved = localStorage.getItem('qalby_golden_cashouts');
@@ -989,6 +993,10 @@ export default function App() {
                 typeof remote.friendsCount === 'number'
                   ? Math.max(prev.friendsCount || 0, remote.friendsCount)
                   : prev.friendsCount,
+              isPremium: Boolean(prev.isPremium || remote.isPremium),
+              premiumPlan: prev.premiumPlan || remote.premiumPlan,
+              premiumStartedAt: prev.premiumStartedAt || remote.premiumStartedAt,
+              premiumExpiresAt: prev.premiumExpiresAt || remote.premiumExpiresAt,
             };
 
             if ((localHasAvatar && !remoteHasAvatar) || (localHasCover && !remoteHasCover)) {
@@ -1980,6 +1988,111 @@ export default function App() {
     }));
     void saveUserWalletAndNidToFirestore({ goldenCoins: nextCoins });
   };
+
+  // Handle activating Peaceverse24 Premium membership (Ad-Free + Bonus Coins)
+  const handleActivatePremium = (
+    planId: 'premium_monthly' | 'premium_annual',
+    durationDays: number,
+    bonusCoins: number
+  ) => {
+    const now = Date.now();
+    const existingEnd = userProfile.premiumExpiresAt
+      ? Date.parse(userProfile.premiumExpiresAt)
+      : 0;
+    const baseTime = Number.isFinite(existingEnd) && existingEnd > now ? existingEnd : now;
+    const nextExpiresAt = new Date(baseTime + durationDays * 24 * 60 * 60 * 1000).toISOString();
+    const nextStartedAt = userProfile.premiumStartedAt || new Date(now).toISOString();
+    const nextCoins = (userProfile.goldenCoins ?? 0) + Math.max(0, bonusCoins);
+
+    setUserProfile((prev) => ({
+      ...prev,
+      isPremium: true,
+      premiumPlan: planId,
+      premiumStartedAt: nextStartedAt,
+      premiumExpiresAt: nextExpiresAt,
+      goldenCoins: nextCoins,
+    }));
+
+    void saveUserWalletAndNidToFirestore({
+      isPremium: true,
+      premiumPlan: planId,
+      premiumStartedAt: nextStartedAt,
+      premiumExpiresAt: nextExpiresAt,
+      goldenCoins: nextCoins,
+    });
+  };
+
+  const isPremiumUser = useMemo(() => {
+    return Boolean(
+      effectiveProfile.isPremium &&
+        (!effectiveProfile.premiumExpiresAt ||
+          Date.parse(effectiveProfile.premiumExpiresAt) > Date.now())
+    );
+  }, [effectiveProfile.isPremium, effectiveProfile.premiumExpiresAt]);
+
+  // Initialize AdSense / Monetag / AdMob scripts globally & verify gateway redirects (aamarPay / Paddle)
+  useEffect(() => {
+    void fetchMonetizationConfig().then((cfg) => {
+      injectWebMonetizationScripts(cfg, isPremiumUser);
+    });
+  }, [isPremiumUser]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const payStatus = params.get('payment_status');
+    const tranId = params.get('tran_id');
+    if (!payStatus) return;
+
+    const cleanUrl = () => {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('payment_status');
+        nextUrl.searchParams.delete('gateway');
+        nextUrl.searchParams.delete('tran_id');
+        nextUrl.searchParams.delete('reason');
+        window.history.replaceState({}, document.title, nextUrl.pathname + nextUrl.search + nextUrl.hash);
+      } catch {}
+    };
+
+    if (payStatus === 'success' && tranId) {
+      fetch(`/api/payments/verify?tran_id=${encodeURIComponent(tranId)}`, { cache: 'no-store' })
+        .then((r) => r.json().catch(() => null))
+        .then((data: any) => {
+          if (data?.ok && data?.paid) {
+            if (data.kind === 'premium' && data.premiumPlanId) {
+              if (data.newlyClaimed) {
+                handleActivatePremium(
+                  data.premiumPlanId,
+                  Number(data.premiumDays || 30),
+                  Number(data.coinsToCredit || 0)
+                );
+              }
+              setAccountReactivatedToast(
+                `প্রিমিয়াম মেম্বারশিপ সক্রিয় হয়েছে! (+${Number(data.totalPackageCoins || 0)} Bonus Coins)`
+              );
+            } else {
+              if (data.newlyClaimed && data.coinsToCredit > 0) {
+                handleAddGoldenCoins(Number(data.coinsToCredit));
+              }
+              setAccountReactivatedToast(
+                `পেমেন্ট সফল! +${Number(data.totalPackageCoins || 0).toLocaleString()} Peace Coins যোগ হয়েছে।`
+              );
+            }
+            window.setTimeout(() => setAccountReactivatedToast(null), 5000);
+          }
+        })
+        .catch(() => {})
+        .finally(cleanUrl);
+    } else {
+      if (payStatus === 'cancelled') {
+        setAccountReactivatedToast('পেমেন্ট বাতিল করা হয়েছে।');
+      } else if (payStatus === 'failed') {
+        setAccountReactivatedToast('পেমেন্ট সম্পন্ন হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      }
+      window.setTimeout(() => setAccountReactivatedToast(null), 4000);
+      cleanUrl();
+    }
+  }, []);
 
   // Handle requesting cashout / Beans withdrawal (bKash / Nagad / Visa / Mastercard)
   const handleRequestCashout = (reqData: Omit<GoldenCashoutRequest, 'id' | 'status'>) => {
@@ -3149,6 +3262,10 @@ export default function App() {
             setWalletInitialTab('buy');
             setShowGoldenWallet(true);
           }}
+          onOpenPremium={() => {
+            setWalletInitialTab('premium');
+            setShowGoldenWallet(true);
+          }}
           onOpenProfile={() => {
             setStudioTab('videos');
             navigateToTab('profile');
@@ -3382,6 +3499,11 @@ export default function App() {
               setAuthModalInitialShowEmail(true);
               setShowAuthModal(true);
             }}
+            isPremium={isPremiumUser}
+            onOpenPremium={() => {
+              setWalletInitialTab('premium');
+              setShowGoldenWallet(true);
+            }}
           />
         )}
       </main>
@@ -3508,6 +3630,10 @@ export default function App() {
           })
         }
         onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
+        onOpenPremium={() => {
+          setWalletInitialTab('premium');
+          setShowGoldenWallet(true);
+        }}
       />
 
       {/* 5.5 Delete Video Confirmation Dialog */}
@@ -3599,7 +3725,7 @@ export default function App() {
         }}
       />
 
-      {/* 7. Geo-Detected Coins & Beans Wallet Modal (BD: bKash/Nagad, Intl: Google Play/Apple Pay/Cards) */}
+      {/* 7. Geo-Detected Coins, Premium & Beans Wallet Modal (BD: aamarPay, Global: Paddle Local Currencies) */}
       <YtWalletModal
         isOpen={showGoldenWallet}
         onClose={() => setShowGoldenWallet(false)}
@@ -3608,8 +3734,13 @@ export default function App() {
         userBeans={userProfile.beansBalance ?? userProfile.earnedCoins ?? 0}
         userName={effectiveProfile.name}
         userId={effectiveProfile.id || userProfile.id || 'guest-user'}
+        userEmail={effectiveProfile.email}
         userAvatar={effectiveProfile.avatar}
+        isPremium={isPremiumUser}
+        premiumPlan={effectiveProfile.premiumPlan}
+        premiumExpiresAt={effectiveProfile.premiumExpiresAt}
         onAddCoins={handleAddGoldenCoins}
+        onActivatePremium={handleActivatePremium}
         onRequestCashout={handleRequestCashout}
         cashoutRequests={cashoutRequests}
       />

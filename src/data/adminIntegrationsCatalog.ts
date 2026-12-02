@@ -22,7 +22,10 @@ export type AdminServiceId =
   | 'jamendo'
   | 'pixabay'
   | 'nasheed'
-  | 'google_login';
+  | 'google_login'
+  | 'aamarpay'
+  | 'paddle'
+  | 'monetag';
 
 export type AdminServiceCategory =
   | 'Database & Infra'
@@ -333,6 +336,45 @@ export const ADMIN_SERVICES_CATALOG: AdminServiceCatalogItem[] = [
     keyPlaceholder: '1234567890-xxx.apps.googleusercontent.com',
     accentColor: '#3B82F6',
   },
+  {
+    id: 'aamarpay',
+    number: 25,
+    name: 'aamarPay (BD)',
+    category: 'Payments',
+    optionCount: 2,
+    options: ['bKash / Nagad / Rocket (BDT)', 'Bangladesh Only Gateway'],
+    keyLabel: 'aamarPay Signature Key',
+    keyPlaceholder: 'dbb74894e82415a2f7ff0ec3a97e4183',
+    secondaryKeyLabel: 'aamarPay Store ID',
+    secondaryKeyPlaceholder: 'aamarpaytest / peaceverse24',
+    accentColor: '#16A34A',
+  },
+  {
+    id: 'paddle',
+    number: 26,
+    name: 'Paddle Worldwide',
+    category: 'Payments',
+    optionCount: 2,
+    options: ['26+ Country Local Currencies', 'Coins & Premium Checkout'],
+    keyLabel: 'Paddle API Key',
+    keyPlaceholder: 'pdl_live_apikey_... / pdl_sdbx_apikey_...',
+    secondaryKeyLabel: 'Paddle Client-Side Token',
+    secondaryKeyPlaceholder: 'live_... / test_...',
+    accentColor: '#6366F1',
+  },
+  {
+    id: 'monetag',
+    number: 27,
+    name: 'Monetag Ads',
+    category: 'Growth & Ads',
+    optionCount: 2,
+    options: ['Meta Tag Verified', 'MultiTag / In-Page Ad Zone'],
+    keyLabel: 'Monetag API Token (Optional)',
+    keyPlaceholder: 'monetag_api_...',
+    secondaryKeyLabel: 'Monetag Zone ID',
+    secondaryKeyPlaceholder: '8492014',
+    accentColor: '#0EA5E9',
+  },
 ];
 
 export const TOTAL_ADMIN_OPTIONS_COUNT = ADMIN_SERVICES_CATALOG.reduce(
@@ -492,6 +534,21 @@ export interface AdminHubPayload {
       working: boolean;
       provider: string;
       lastChecked: string;
+    };
+    aamarpay?: {
+      configured: boolean;
+      sandboxMode: boolean;
+      methods: string[];
+    };
+    paddle?: {
+      configured: boolean;
+      env: string;
+      currenciesSupported: number;
+    };
+    monetag?: {
+      verifiedMetaTag: boolean;
+      zoneConfigured: boolean;
+      adEnabled: boolean;
     };
   };
 }

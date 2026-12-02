@@ -282,6 +282,10 @@ export interface UserProfile {
   goldenCoins?: number;
   earnedCoins?: number;
   beansBalance?: number;
+  isPremium?: boolean;
+  premiumPlan?: 'premium_monthly' | 'premium_annual';
+  premiumStartedAt?: string;
+  premiumExpiresAt?: string;
   nidVerification?: NidVerificationData;
   blockedUserIds?: string[];
   accountStatus?: 'active' | 'deactivated' | 'pending_deletion';
@@ -323,15 +327,18 @@ export interface GoldenCashoutRequest {
   userPhone?: string;
   coinsAmount: number;
   moneyAmount: number; // In BDT or USD
-  currency?: 'BDT' | 'USD';
+  currency?: string;
   paymentMethod:
     | 'bkash'
     | 'nagad'
     | 'rocket'
+    | 'upay'
     | 'bank'
     | 'paypal'
     | 'payoneer'
     | 'wise'
+    | 'aamarpay'
+    | 'paddle'
     | 'visa_mastercard'
     | 'google_play'
     | 'apple_pay';

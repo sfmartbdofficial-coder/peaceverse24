@@ -2052,6 +2052,10 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
         ...(typeof profile.goldenCoins === 'number' ? { goldenCoins: profile.goldenCoins } : {}),
         ...(typeof profile.earnedCoins === 'number' ? { earnedCoins: profile.earnedCoins } : {}),
         ...(typeof profile.beansBalance === 'number' ? { beansBalance: profile.beansBalance } : {}),
+        ...(typeof profile.isPremium === 'boolean' ? { isPremium: profile.isPremium } : {}),
+        ...(profile.premiumPlan ? { premiumPlan: profile.premiumPlan } : {}),
+        ...(profile.premiumStartedAt ? { premiumStartedAt: profile.premiumStartedAt } : {}),
+        ...(profile.premiumExpiresAt ? { premiumExpiresAt: profile.premiumExpiresAt } : {}),
         ...(profile.nidVerification ? { nidVerification: profile.nidVerification } : {}),
         ...(Array.isArray(profile.blockedUserIds) ? { blockedUserIds: profile.blockedUserIds } : {}),
         updatedAt: new Date().toISOString(),
@@ -2197,6 +2201,13 @@ export async function fetchUserProfileFromFirestore(
       goldenCoins: typeof data.goldenCoins === 'number' ? data.goldenCoins : undefined,
       earnedCoins: typeof data.earnedCoins === 'number' ? data.earnedCoins : undefined,
       beansBalance: typeof data.beansBalance === 'number' ? data.beansBalance : undefined,
+      isPremium: data.isPremium === true,
+      premiumPlan:
+        data.premiumPlan === 'premium_monthly' || data.premiumPlan === 'premium_annual'
+          ? data.premiumPlan
+          : undefined,
+      premiumStartedAt: data.premiumStartedAt ? String(data.premiumStartedAt) : undefined,
+      premiumExpiresAt: data.premiumExpiresAt ? String(data.premiumExpiresAt) : undefined,
       nidVerification: data.nidVerification && typeof data.nidVerification === 'object' ? (data.nidVerification as NidVerificationData) : undefined,
       blockedUserIds: Array.isArray(data.blockedUserIds) ? data.blockedUserIds.map(String) : undefined,
     };
@@ -4848,6 +4859,10 @@ export async function saveUserWalletAndNidToFirestore(data: {
   goldenCoins?: number;
   earnedCoins?: number;
   beansBalance?: number;
+  isPremium?: boolean;
+  premiumPlan?: 'premium_monthly' | 'premium_annual';
+  premiumStartedAt?: string;
+  premiumExpiresAt?: string;
   nidVerification?: NidVerificationData;
 }): Promise<boolean> {
   const uid = auth.currentUser?.uid;
@@ -4857,6 +4872,10 @@ export async function saveUserWalletAndNidToFirestore(data: {
       ...(typeof data.goldenCoins === 'number' ? { goldenCoins: Math.max(0, data.goldenCoins) } : {}),
       ...(typeof data.earnedCoins === 'number' ? { earnedCoins: Math.max(0, data.earnedCoins) } : {}),
       ...(typeof data.beansBalance === 'number' ? { beansBalance: Math.max(0, data.beansBalance) } : {}),
+      ...(typeof data.isPremium === 'boolean' ? { isPremium: data.isPremium } : {}),
+      ...(data.premiumPlan ? { premiumPlan: data.premiumPlan } : {}),
+      ...(data.premiumStartedAt ? { premiumStartedAt: data.premiumStartedAt } : {}),
+      ...(data.premiumExpiresAt ? { premiumExpiresAt: data.premiumExpiresAt } : {}),
       ...(data.nidVerification ? { nidVerification: data.nidVerification } : {}),
       updatedAt: new Date().toISOString(),
       updatedAtMillis: Date.now(),

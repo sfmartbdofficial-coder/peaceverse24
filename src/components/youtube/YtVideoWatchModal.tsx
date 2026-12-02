@@ -34,6 +34,7 @@ import {
 } from '../../lib/channelExtras';
 import { isLongYouTubeVideoPost } from '../../utils/videoDuration';
 import { YtCommentsPanel } from './YtCommentsPanel';
+import { PeaceAdSlot } from '../ads/PeaceAdSlot';
 
 interface YtVideoWatchModalProps {
   post: PostItem | null;
@@ -54,6 +55,7 @@ interface YtVideoWatchModalProps {
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
   onDeleteVideo?: (post: PostItem) => void;
+  onOpenPremium?: () => void;
 }
 
 function formatCompactCount(num?: number): string {
@@ -236,6 +238,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   onOpenGift,
   onOpenReportBlock,
   onDeleteVideo,
+  onOpenPremium,
 }) => {
   const [bgMusicMuted, setBgMusicMuted] = useState(false);
   const [bgMusicPlaying, setBgMusicPlaying] = useState(false);
@@ -783,9 +786,21 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                 />
               </div>
             )}
+            <PeaceAdSlot
+              placement="watch"
+              isPremium={Boolean(
+                userProfile.isPremium &&
+                  (!userProfile.premiumExpiresAt ||
+                    Date.parse(userProfile.premiumExpiresAt) > Date.now())
+              )}
+              onUpgradePremium={() => {
+                onClose();
+                onOpenPremium?.();
+              }}
+            />
           </div>
 
-          {/* 5. Recommended / Up Next 3m+ YouTube Videos Feed Directly Underneath (Same-to-same as Screenshot 3) */}
+          {/* 5. Recommended / Up Next 3m+ Videos Feed Directly Underneath */}
           {upNextLongVideos.length > 0 && (
             <div className="border-t border-zinc-200 pt-2 pb-8 space-y-2">
               {upNextLongVideos.map((vid) => (

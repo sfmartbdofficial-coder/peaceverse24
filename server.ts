@@ -11,6 +11,8 @@ import nodemailer from 'nodemailer';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { registerAdminHubRoutes } from './server/adminHub';
+import { registerPaymentAndAdsRoutes } from './server/paymentsAndAds';
+import { resolveCountryCurrencyProfile } from './src/data/paymentCatalog';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,7 +26,17 @@ const PORT =
     ? Number(process.env.PORT) || 3000
     : Number(process.env.DEFAULT_APP_PORT) || 3000;
 
-app.use(express.json({ limit: '5mb' }));
+app.use(
+  express.json({
+    limit: '5mb',
+    verify: (req: any, _res, buf) => {
+      if (req.originalUrl?.startsWith('/api/payments/paddle/webhook')) {
+        req.rawBody = buf.toString('utf8');
+      }
+    },
+  })
+);
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Enable Cloudflare Bot Fight Mode + Rate Limit 10 req/sec in dashboard
 // Bunny.net CDN header enforcement: bunnynet.addHeader("X-Content-Type-Options: nosniff")
@@ -2514,11 +2526,18 @@ app.get('/api/geo', (req, res) => {
     }
   }
   const isBangladesh = countryCode === 'BD';
+  const currencyProfile = resolveCountryCurrencyProfile(countryCode);
   return res.json({
     ok: true,
-    countryCode,
+    countryCode: currencyProfile.code,
+    countryName: currencyProfile.name,
+    flag: currencyProfile.flag,
     isBangladesh,
-    currency: isBangladesh ? 'BDT' : 'USD',
+    currency: currencyProfile.currency,
+    symbol: currencyProfile.symbol,
+    locale: currencyProfile.locale,
+    paymentGateway: currencyProfile.gateway,
+    localMethodsLabel: currencyProfile.localMethodsLabel,
     source,
   });
 });
@@ -3644,6 +3663,7 @@ app.post('/api/meilisearch/index-user', async (req, res) => {
 });
 
 registerAdminHubRoutes(app);
+registerPaymentAndAdsRoutes(app);
 
 async function startServer() {
   const httpServer = http.createServer(app);

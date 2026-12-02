@@ -1089,6 +1089,49 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
             </span>
           </div>
         );
+
+      case 'aamarpay':
+        return (
+          <div className="p-3 rounded-xl bg-[#0B0F17] border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-400">Bangladesh Payment Gateway</span>
+              <span className="text-xs font-extrabold text-[#16A34A]">
+                {m.aamarpay?.configured ? 'Live Keys Linked' : 'Sandbox Preview Ready'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-300">
+              Methods: {(m.aamarpay?.methods || ['bKash', 'Nagad', 'Rocket', 'Upay']).join(' · ')}
+            </p>
+          </div>
+        );
+
+      case 'paddle':
+        return (
+          <div className="p-3 rounded-xl bg-[#0B0F17] border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-400">Worldwide Local Currencies</span>
+              <span className="text-xs font-extrabold text-indigo-400">
+                {m.paddle?.currenciesSupported || 26}+ Countries ({m.paddle?.env || 'sandbox'})
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-300">
+              {m.paddle?.configured ? 'Paddle API Key Active' : 'Paste API Key + Client Token below to go live'}
+            </p>
+          </div>
+        );
+
+      case 'monetag':
+        return (
+          <div className="p-3 rounded-xl bg-[#0B0F17] border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-400">Website Verification Meta Tag</span>
+              <span className="text-xs font-extrabold text-sky-400">Verified in &lt;head&gt;</span>
+            </div>
+            <p className="text-[11px] text-slate-300">
+              {m.monetag?.zoneConfigured ? 'Zone ID Configured · Active' : 'Enter Monetag Zone ID below for MultiTag/In-Page ads'}
+            </p>
+          </div>
+        );
     }
   };
 
@@ -1267,14 +1310,17 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-extrabold text-white truncate">
                   {selectedMenu === 'all'
-                    ? 'Master Hub (24 Websites · 39 Options)'
+                    ? `Master Hub (${ADMIN_SERVICES_CATALOG.length} Services · ${TOTAL_ADMIN_OPTIONS_COUNT} Options)`
                     : selectedMenu === 'moderation'
                     ? 'Cashouts & Post Moderation'
                     : ADMIN_SERVICES_CATALOG.find((s) => s.id === selectedMenu)?.name}
                 </h1>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[#16A34A] text-[11px] font-extrabold">
                   <CheckCircle2 className="w-3 h-3" />
-                  <span>{hub?.connectedCount ?? 24}/24 Connected</span>
+                  <span>
+                    {hub?.connectedCount ?? ADMIN_SERVICES_CATALOG.length}/
+                    {ADMIN_SERVICES_CATALOG.length} Connected
+                  </span>
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 truncate">

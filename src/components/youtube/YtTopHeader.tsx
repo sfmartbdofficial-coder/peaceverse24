@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, X, Coins, Plus, Download, Settings } from 'lucide-react';
+import { Search, X, Coins, Plus, Download, Settings, Crown } from 'lucide-react';
 import { Peaceverse24Logo } from './Peaceverse24Logo';
 import { UserProfile } from '../../types';
 
@@ -16,6 +16,7 @@ interface YtTopHeaderProps {
   onOpenShorts?: () => void;
   isShortsActive?: boolean;
   onOpenWallet: () => void;
+  onOpenPremium?: () => void;
   onOpenProfile?: () => void;
   onOpenSettings?: () => void;
   onOpenAuth?: () => void;
@@ -35,10 +36,15 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   onSearchSubmit,
   onLogoClick,
   onOpenWallet,
+  onOpenPremium,
   onOpenSettings,
   onOpenUpload,
   onInstallApp,
 }) => {
+  const isPremiumActive = Boolean(
+    userProfile.isPremium &&
+      (!userProfile.premiumExpiresAt || Date.parse(userProfile.premiumExpiresAt) > Date.now())
+  );
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
 
   return (
@@ -99,6 +105,23 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 </button>
               )}
 
+              {onOpenPremium && (
+                <button
+                  type="button"
+                  onClick={onOpenPremium}
+                  className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-full text-xs font-extrabold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 border ${
+                    isPremiumActive
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-zinc-100 hover:bg-amber-50 border-zinc-200 text-zinc-800'
+                  }`}
+                  aria-label="Peaceverse24 Premium"
+                  title={isPremiumActive ? 'Premium Active' : 'Get Peaceverse24 Premium'}
+                >
+                  <Crown className={`w-3.5 h-3.5 ${isPremiumActive ? 'text-amber-500 fill-amber-400' : 'text-amber-600'}`} />
+                  <span className="hidden md:inline">{isPremiumActive ? 'Premium' : 'Ad-Free'}</span>
+                </button>
+              )}
+
               {isAuthenticated && (
                 <button
                   type="button"
@@ -107,7 +130,7 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                   aria-label="Coins Wallet"
                 >
                   <Coins className="w-3.5 h-3.5 text-[#16A34A]" />
-                  <span>{(userProfile.goldenCoins ?? 0).toLocaleString()}</span>
+                  <span className="tabular-nums">{(userProfile.goldenCoins ?? 0).toLocaleString()}</span>
                 </button>
               )}
 

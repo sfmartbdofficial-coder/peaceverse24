@@ -28,9 +28,12 @@ const ADMIN_SERVICE_IDS = [
   'pixabay',
   'nasheed',
   'google_login',
+  'aamarpay',
+  'paddle',
+  'monetag',
 ] as const;
 
-type AdminServiceId = (typeof ADMIN_SERVICE_IDS)[number];
+export type AdminServiceId = (typeof ADMIN_SERVICE_IDS)[number];
 
 interface EncryptedKeyRecord {
   primaryEnc?: string;
@@ -88,6 +91,23 @@ function encryptSecret(plain: string): string {
   const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptSecret(enc: string): string {
+  if (!enc || typeof enc !== 'string') return '';
+  const parts = enc.split(':');
+  if (parts.length !== 3) return '';
+  try {
+    const iv = Buffer.from(parts[0], 'hex');
+    const tag = Buffer.from(parts[1], 'hex');
+    const encrypted = Buffer.from(parts[2], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getVaultCipherKey(), iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    return plain.toString('utf8');
+  } catch {
+    return '';
+  }
 }
 
 function maskSecret(val: string): string {
@@ -325,7 +345,54 @@ function getEnvKeyForService(id: AdminServiceId): { primary: string; secondary?:
       return {
         primary: process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() || process.env.VITE_FIREBASE_API_KEY?.trim() || '',
       };
+    case 'aamarpay':
+      return {
+        primary: process.env.AAMARPAY_SIGNATURE_KEY?.trim() || '',
+        secondary: process.env.AAMARPAY_STORE_ID?.trim() || '',
+      };
+    case 'paddle':
+      return {
+        primary: process.env.PADDLE_API_KEY?.trim() || '',
+        secondary: process.env.PADDLE_CLIENT_TOKEN?.trim() || '',
+      };
+    case 'monetag':
+      return {
+        primary: process.env.MONETAG_API_TOKEN?.trim() || '',
+        secondary: process.env.MONETAG_ZONE_ID?.trim() || process.env.VITE_MONETAG_ZONE_ID?.trim() || '',
+      };
   }
+}
+
+export function getResolvedAdminServiceSecrets(id: AdminServiceId): {
+  primary: string;
+  secondary: string;
+} {
+  const vault = readVault();
+  const saved = vault.keys[id];
+  const envCfg = getEnvKeyForService(id);
+  const savedPrimary = saved?.primaryEnc ? decryptSecret(saved.primaryEnc) : '';
+  const savedSecondary = saved?.secondaryEnc ? decryptSecret(saved.secondaryEnc) : '';
+  const cleanEnvPrimary =
+    envCfg.primary && !envCfg.primary.includes('YOUR_') ? envCfg.primary : '';
+  const cleanEnvSecondary =
+    envCfg.secondary && !envCfg.secondary.includes('YOUR_') ? envCfg.secondary : '';
+  return {
+    primary: savedPrimary || cleanEnvPrimary,
+    secondary: savedSecondary || cleanEnvSecondary,
+  };
+}
+
+export function getPublicMonetizationControls(): {
+  siteEnabled: boolean;
+  adsenseEnabled: boolean;
+  admobEnabled: boolean;
+} {
+  const vault = readVault();
+  return {
+    siteEnabled: vault.controls.siteEnabled,
+    adsenseEnabled: vault.controls.adsenseEnabled,
+    admobEnabled: vault.controls.admobEnabled,
+  };
 }
 
 function buildHubStatusResponse(
@@ -407,7 +474,7 @@ function buildHubStatusResponse(
     ownerEmail,
     connectedCount: ADMIN_SERVICE_IDS.length,
     totalServices: ADMIN_SERVICE_IDS.length,
-    totalOptions: 39,
+    totalOptions: 45,
     services,
     controls: vault.controls,
     metrics: {
@@ -584,6 +651,21 @@ function buildHubStatusResponse(
         working: Boolean(process.env.VITE_FIREBASE_API_KEY || vault.keys.google_login?.primaryEnc),
         provider: 'Firebase Google OAuth 2.0',
         lastChecked: nowIso,
+      },
+      aamarpay: {
+        configured: Boolean(getResolvedAdminServiceSecrets('aamarpay').primary && getResolvedAdminServiceSecrets('aamarpay').secondary),
+        sandboxMode: process.env.AAMARPAY_SANDBOX !== 'false',
+        methods: ['bKash', 'Nagad', 'Rocket', 'Upay', 'DBBL/Cards'],
+      },
+      paddle: {
+        configured: Boolean(getResolvedAdminServiceSecrets('paddle').primary),
+        env: process.env.PADDLE_ENV === 'production' ? 'production' : 'sandbox',
+        currenciesSupported: 26,
+      },
+      monetag: {
+        verifiedMetaTag: true,
+        zoneConfigured: Boolean(getResolvedAdminServiceSecrets('monetag').secondary),
+        adEnabled: vault.controls.adsenseEnabled,
       },
     },
   };

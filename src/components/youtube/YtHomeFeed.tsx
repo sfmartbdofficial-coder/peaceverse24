@@ -16,6 +16,7 @@ import { YtVideoCard } from './YtVideoCard';
 import { isTargetFollowedLocally } from '../../lib/firebase';
 import { useResolvedMediaUrl } from '../../lib/mediaStorage';
 import { isShortDurationPost } from '../../utils/videoDuration';
+import { PeaceAdSlot } from '../ads/PeaceAdSlot';
 
 interface YtHomeFeedProps {
   posts: PostItem[];
@@ -45,6 +46,8 @@ interface YtHomeFeedProps {
   onOpenLive?: () => void;
   onOpenUserProfile?: (user: SearchedUserProfile) => void;
   onClearSearch?: () => void;
+  isPremium?: boolean;
+  onOpenPremium?: () => void;
 }
 
 const CATEGORIES = [
@@ -137,6 +140,8 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onOpenLive,
   onOpenUserProfile,
   onClearSearch,
+  isPremium = false,
+  onOpenPremium,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
@@ -491,7 +496,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         )
       ) : (
         <div className="sm:px-5 sm:pt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-0 sm:gap-5">
-          {mainVideos.map((post) => {
+          {mainVideos.map((post, idx) => {
             void followsTick;
             const isSub = isTargetFollowedLocally(post.authorId, post.author.name);
             const isOwn =
@@ -502,23 +507,38 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
                   post.author?.name?.trim().toLowerCase() === currentUserName.trim().toLowerCase()
               );
             return (
-              <YtVideoCard
-                key={post.id}
-                post={post}
-                isSubscribed={isSub}
-                isOwnVideo={isOwn}
-                onToggleSubscribe={onToggleSubscribe}
-                onWatchVideo={onWatchVideo}
-                onToggleLike={onToggleLike}
-                onOpenComments={onOpenComments}
-                onShare={onShare}
-                onToggleSave={onToggleSave}
-                onOpenGift={onOpenGift}
-                onOpenReportBlock={onOpenReportBlock}
-                onDeleteVideo={onDeleteVideo}
-              />
+              <React.Fragment key={post.id}>
+                <YtVideoCard
+                  post={post}
+                  isSubscribed={isSub}
+                  isOwnVideo={isOwn}
+                  onToggleSubscribe={onToggleSubscribe}
+                  onWatchVideo={onWatchVideo}
+                  onToggleLike={onToggleLike}
+                  onOpenComments={onOpenComments}
+                  onShare={onShare}
+                  onToggleSave={onToggleSave}
+                  onOpenGift={onOpenGift}
+                  onOpenReportBlock={onOpenReportBlock}
+                  onDeleteVideo={onDeleteVideo}
+                />
+                {idx === 2 && (
+                  <PeaceAdSlot
+                    placement="feed"
+                    isPremium={isPremium}
+                    onUpgradePremium={onOpenPremium}
+                  />
+                )}
+              </React.Fragment>
             );
           })}
+          {mainVideos.length > 0 && mainVideos.length < 3 && (
+            <PeaceAdSlot
+              placement="feed"
+              isPremium={isPremium}
+              onUpgradePremium={onOpenPremium}
+            />
+          )}
         </div>
       )}
 

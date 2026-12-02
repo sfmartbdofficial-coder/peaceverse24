@@ -1,70 +1,166 @@
 import { useEffect, useState, useCallback } from 'react';
+import {
+  CountryCurrencyProfile,
+  GLOBAL_CURRENCY_COUNTRIES,
+  PaymentGatewayKind,
+  resolveCountryCurrencyProfile,
+} from '../data/paymentCatalog';
 
 export type PaymentRegion = 'BD' | 'INTL';
 
 export interface GeoPaymentInfo {
   region: PaymentRegion;
+  gateway: PaymentGatewayKind;
   countryCode: string;
   countryName: string;
-  currency: 'BDT' | 'USD';
+  flag: string;
+  currency: string;
+  symbol: string;
+  locale: string;
+  countryProfile: CountryCurrencyProfile;
   source: 'server' | 'timezone' | 'override';
 }
 
-const GEO_OVERRIDE_KEY = 'peaceverse_payment_region_override';
+const GEO_OVERRIDE_COUNTRY_KEY = 'peaceverse_payment_country_override';
+const LEGACY_GEO_OVERRIDE_KEY = 'peaceverse_payment_region_override';
 
-export function getSavedRegionOverride(): PaymentRegion | null {
+function buildGeoInfo(
+  profile: CountryCurrencyProfile,
+  source: 'server' | 'timezone' | 'override'
+): GeoPaymentInfo {
+  const isBD = profile.code === 'BD';
+  return {
+    region: isBD ? 'BD' : 'INTL',
+    gateway: profile.gateway,
+    countryCode: profile.code,
+    countryName: profile.name,
+    flag: profile.flag,
+    currency: profile.currency,
+    symbol: profile.symbol,
+    locale: profile.locale,
+    countryProfile: profile,
+    source,
+  };
+}
+
+export function getSavedCountryOverride(): string | null {
   try {
-    const val = localStorage.getItem(GEO_OVERRIDE_KEY);
-    if (val === 'BD' || val === 'INTL') return val;
+    const val = localStorage.getItem(GEO_OVERRIDE_COUNTRY_KEY);
+    if (val && /^[A-Z]{2}$/i.test(val.trim())) {
+      return val.trim().toUpperCase();
+    }
+    const legacy = localStorage.getItem(LEGACY_GEO_OVERRIDE_KEY);
+    if (legacy === 'BD') return 'BD';
+    if (legacy === 'INTL') return 'US';
   } catch {}
   return null;
 }
 
-export function setSavedRegionOverride(region: PaymentRegion | null): void {
+export function setSavedCountryOverride(countryCode: string | null): void {
   try {
-    if (!region) {
-      localStorage.removeItem(GEO_OVERRIDE_KEY);
+    if (!countryCode) {
+      localStorage.removeItem(GEO_OVERRIDE_COUNTRY_KEY);
+      localStorage.removeItem(LEGACY_GEO_OVERRIDE_KEY);
     } else {
-      localStorage.setItem(GEO_OVERRIDE_KEY, region);
+      const clean = countryCode.trim().toUpperCase();
+      localStorage.setItem(GEO_OVERRIDE_COUNTRY_KEY, clean);
+      localStorage.setItem(LEGACY_GEO_OVERRIDE_KEY, clean === 'BD' ? 'BD' : 'INTL');
     }
   } catch {}
 }
 
+export function setSavedRegionOverride(region: PaymentRegion | null): void {
+  if (!region) {
+    setSavedCountryOverride(null);
+  } else {
+    setSavedCountryOverride(region === 'BD' ? 'BD' : 'US');
+  }
+}
+
+const TIMEZONE_TO_COUNTRY: Array<[string, string]> = [
+  ['Dhaka', 'BD'],
+  ['Kolkata', 'IN'],
+  ['Calcutta', 'IN'],
+  ['Dubai', 'AE'],
+  ['Riyadh', 'SA'],
+  ['Qatar', 'QA'],
+  ['Kuwait', 'KW'],
+  ['Muscat', 'OM'],
+  ['Kuala_Lumpur', 'MY'],
+  ['Singapore', 'SG'],
+  ['Karachi', 'PK'],
+  ['Jakarta', 'ID'],
+  ['London', 'GB'],
+  ['Berlin', 'DE'],
+  ['Paris', 'FR'],
+  ['Rome', 'IT'],
+  ['Madrid', 'ES'],
+  ['Amsterdam', 'NL'],
+  ['Istanbul', 'TR'],
+  ['Tokyo', 'JP'],
+  ['Seoul', 'KR'],
+  ['Bangkok', 'TH'],
+  ['Zurich', 'CH'],
+  ['Sao_Paulo', 'BR'],
+  ['Mexico_City', 'MX'],
+  ['Toronto', 'CA'],
+  ['Vancouver', 'CA'],
+  ['Sydney', 'AU'],
+  ['Melbourne', 'AU'],
+  ['Auckland', 'NZ'],
+  ['Hong_Kong', 'HK'],
+  ['Johannesburg', 'ZA'],
+];
+
 export function detectRegionFromTimezoneFallback(): GeoPaymentInfo {
-  const override = getSavedRegionOverride();
-  if (override) {
-    return override === 'BD'
-      ? { region: 'BD', countryCode: 'BD', countryName: 'Bangladesh', currency: 'BDT', source: 'override' }
-      : { region: 'INTL', countryCode: 'US', countryName: 'International', currency: 'USD', source: 'override' };
+  const overrideCode = getSavedCountryOverride();
+  if (overrideCode) {
+    return buildGeoInfo(resolveCountryCurrencyProfile(overrideCode), 'override');
   }
 
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
     const lang = (navigator.language || '').toLowerCase();
-    if (tz.includes('Dhaka') || lang === 'bn-bd') {
-      return {
-        region: 'BD',
-        countryCode: 'BD',
-        countryName: 'Bangladesh',
-        currency: 'BDT',
-        source: 'timezone',
-      };
+
+    for (const [needle, cc] of TIMEZONE_TO_COUNTRY) {
+      if (tz.includes(needle)) {
+        return buildGeoInfo(resolveCountryCurrencyProfile(cc), 'timezone');
+      }
+    }
+
+    if (lang === 'bn-bd' || lang.startsWith('bn')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('BD'), 'timezone');
+    }
+    if (lang.endsWith('-in')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('IN'), 'timezone');
+    }
+    if (lang.endsWith('-gb')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('GB'), 'timezone');
+    }
+    if (lang.endsWith('-ae')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('AE'), 'timezone');
+    }
+    if (lang.endsWith('-sa')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('SA'), 'timezone');
+    }
+    if (lang.endsWith('-my')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('MY'), 'timezone');
+    }
+    if (lang.endsWith('-pk')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('PK'), 'timezone');
+    }
+    if (lang.endsWith('-id')) {
+      return buildGeoInfo(resolveCountryCurrencyProfile('ID'), 'timezone');
     }
   } catch {}
 
-  return {
-    region: 'INTL',
-    countryCode: 'GLOBAL',
-    countryName: 'International',
-    currency: 'USD',
-    source: 'timezone',
-  };
+  return buildGeoInfo(resolveCountryCurrencyProfile('US'), 'timezone');
 }
 
 export async function detectGeoPaymentRegion(): Promise<GeoPaymentInfo> {
-  const override = getSavedRegionOverride();
-  if (override) {
-    return detectRegionFromTimezoneFallback();
+  const overrideCode = getSavedCountryOverride();
+  if (overrideCode) {
+    return buildGeoInfo(resolveCountryCurrencyProfile(overrideCode), 'override');
   }
 
   try {
@@ -73,15 +169,8 @@ export async function detectGeoPaymentRegion(): Promise<GeoPaymentInfo> {
       const json: any = await res.json().catch(() => null);
       if (json && json.ok && typeof json.countryCode === 'string') {
         const cc = json.countryCode.toUpperCase();
-        const isBD = cc === 'BD' || Boolean(json.isBangladesh);
-        if (cc !== 'UNKNOWN') {
-          return {
-            region: isBD ? 'BD' : 'INTL',
-            countryCode: cc,
-            countryName: isBD ? 'Bangladesh' : json.countryName || cc,
-            currency: isBD ? 'BDT' : 'USD',
-            source: 'server',
-          };
+        if (cc !== 'UNKNOWN' && json.source !== 'fallback') {
+          return buildGeoInfo(resolveCountryCurrencyProfile(cc), 'server');
         }
       }
     }
@@ -91,19 +180,19 @@ export async function detectGeoPaymentRegion(): Promise<GeoPaymentInfo> {
 }
 
 export interface BuyMethodOption {
-  id: 'bkash' | 'nagad' | 'google_play' | 'apple_pay' | 'visa_mastercard';
+  id: 'aamarpay_bkash' | 'aamarpay_nagad' | 'aamarpay_card' | 'paddle_card' | 'paddle_wallet';
   label: string;
   labelBn: string;
   region: PaymentRegion;
-  badge: string;
+  gateway: PaymentGatewayKind;
 }
 
 export const BUY_PAYMENT_METHODS: BuyMethodOption[] = [
-  { id: 'bkash', label: 'bKash', labelBn: 'বিকাশ', region: 'BD', badge: 'BDT ৳' },
-  { id: 'nagad', label: 'Nagad', labelBn: 'নগদ', region: 'BD', badge: 'BDT ৳' },
-  { id: 'google_play', label: 'Google Play Billing', labelBn: 'Google Play', region: 'INTL', badge: 'USD $' },
-  { id: 'apple_pay', label: 'Apple Pay', labelBn: 'Apple Pay', region: 'INTL', badge: 'USD $' },
-  { id: 'visa_mastercard', label: 'Visa / Mastercard', labelBn: 'Visa / Mastercard', region: 'INTL', badge: 'USD $' },
+  { id: 'aamarpay_bkash', label: 'bKash (aamarPay)', labelBn: 'বিকাশ (aamarPay)', region: 'BD', gateway: 'aamarpay' },
+  { id: 'aamarpay_nagad', label: 'Nagad / Rocket (aamarPay)', labelBn: 'নগদ / রকেট (aamarPay)', region: 'BD', gateway: 'aamarpay' },
+  { id: 'aamarpay_card', label: 'BD Cards / Upay (aamarPay)', labelBn: 'কার্ড / উপায় (aamarPay)', region: 'BD', gateway: 'aamarpay' },
+  { id: 'paddle_card', label: 'Local Currency Card (Paddle)', labelBn: 'লোকাল কার্ড (Paddle)', region: 'INTL', gateway: 'paddle' },
+  { id: 'paddle_wallet', label: 'Apple Pay / Google Pay / PayPal', labelBn: 'ওয়ালেট / পেপ্যাল (Paddle)', region: 'INTL', gateway: 'paddle' },
 ];
 
 export function getPaymentMethodsForRegion(region: PaymentRegion): BuyMethodOption[] {
@@ -125,30 +214,22 @@ export function useGeoPayment() {
     };
   }, []);
 
+  const setCountryCode = useCallback((countryCode: string) => {
+    const clean = countryCode.trim().toUpperCase();
+    setSavedCountryOverride(clean);
+    setInfo(buildGeoInfo(resolveCountryCurrencyProfile(clean), 'override'));
+  }, []);
+
   const setManualRegion = useCallback((region: PaymentRegion) => {
-    setSavedRegionOverride(region);
-    setInfo(
-      region === 'BD'
-        ? {
-            region: 'BD',
-            countryCode: 'BD',
-            countryName: 'Bangladesh',
-            currency: 'BDT',
-            source: 'override',
-          }
-        : {
-            region: 'INTL',
-            countryCode: 'GLOBAL',
-            countryName: 'International',
-            currency: 'USD',
-            source: 'override',
-          }
-    );
+    const code = region === 'BD' ? 'BD' : 'US';
+    setSavedCountryOverride(code);
+    setInfo(buildGeoInfo(resolveCountryCurrencyProfile(code), 'override'));
   }, []);
 
   return {
     ...info,
+    countries: GLOBAL_CURRENCY_COUNTRIES,
+    setCountryCode,
     setManualRegion,
   };
 }
-

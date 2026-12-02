@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   X,
   Coins,
@@ -8,6 +8,10 @@ import {
   Sparkles,
   Wallet,
   ShieldCheck,
+  Crown,
+  Loader2,
+  CreditCard,
+  AlertCircle,
 } from 'lucide-react';
 import { GoldenCashoutRequest } from '../../types';
 import {
@@ -15,11 +19,16 @@ import {
   COIN_TO_USD,
   HOST_BEAN_SHARE,
   APP_PLATFORM_SHARE,
-  COIN_PACKAGES,
-  CoinShopPackage,
   MIN_WITHDRAW_BDT,
   MIN_WITHDRAW_BEANS,
 } from '../../data/peaceGifts';
+import {
+  SERVER_COIN_ITEMS,
+  SERVER_PREMIUM_PLANS,
+  ServerCoinCatalogItem,
+  ServerPremiumCatalogItem,
+  computeLocalPrice,
+} from '../../data/paymentCatalog';
 import { useGeoPayment } from '../../utils/geoPayment';
 
 interface YtWalletModalProps {
@@ -29,23 +38,44 @@ interface YtWalletModalProps {
   userBeans: number;
   userName: string;
   userId: string;
+  userEmail?: string;
   userAvatar?: string;
+  isPremium?: boolean;
+  premiumPlan?: 'premium_monthly' | 'premium_annual';
+  premiumExpiresAt?: string;
   onAddCoins: (amount: number) => void;
+  onActivatePremium?: (
+    planId: 'premium_monthly' | 'premium_annual',
+    durationDays: number,
+    bonusCoins: number
+  ) => void;
   onRequestCashout: (
     req: Omit<GoldenCashoutRequest, 'id' | 'status'>
   ) => boolean;
   cashoutRequests: GoldenCashoutRequest[];
-  initialTab?: 'buy' | 'withdraw';
+  initialTab?: 'buy' | 'premium' | 'withdraw';
 }
 
-const BUY_METHODS_BD = [
-  { id: 'bkash', label: 'bKash', labelBn: 'বিকাশ' },
-  { id: 'nagad', label: 'Nagad', labelBn: 'নগদ' },
+interface PendingSandboxCheckout {
+  gateway: 'aamarpay' | 'paddle';
+  tranId: string;
+  previewToken: string;
+  itemTitle: string;
+  formattedAmount: string;
+  currency: string;
+  countryName: string;
+  kind: 'coins' | 'premium';
+}
+
+const BUY_METHODS_AAMARPAY = [
+  { id: 'aamarpay_bkash', label: 'bKash (aamarPay)', badge: 'BDT ৳' },
+  { id: 'aamarpay_nagad', label: 'Nagad / Rocket', badge: 'BDT ৳' },
+  { id: 'aamarpay_card', label: 'Cards / Upay', badge: 'BDT ৳' },
 ] as const;
 
-const BUY_METHODS_INTL = [
-  { id: 'google_play', label: 'Google Play Billing', labelBn: 'Google Play' },
-  { id: 'visa_mastercard', label: 'Visa / Mastercard', labelBn: 'Visa / Mastercard' },
+const BUY_METHODS_PADDLE = [
+  { id: 'paddle_card', label: 'Local Card / UPI', badge: 'Paddle' },
+  { id: 'paddle_wallet', label: 'Apple Pay / Google Pay / PayPal', badge: 'Paddle' },
 ] as const;
 
 const WITHDRAW_METHODS_BD = [
@@ -59,6 +89,29 @@ const WITHDRAW_METHODS_INTL = [
   { id: 'wise', label: 'Wise', placeholder: 'Wise Email or IBAN' },
 ] as const;
 
+function loadPaddleJsScript(): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const win = window as any;
+    if (win.Paddle) {
+      resolve(win.Paddle);
+      return;
+    }
+    const existing = document.getElementById('peaceverse-paddle-js');
+    if (existing) {
+      existing.addEventListener('load', () => resolve((window as any).Paddle));
+      existing.addEventListener('error', () => reject(new Error('Failed to load Paddle script')));
+      return;
+    }
+    const script = document.createElement('script');
+    script.id = 'peaceverse-paddle-js';
+    script.src = 'https://cdn.paddle.com/paddle/v2/paddle.js';
+    script.async = true;
+    script.onload = () => resolve((window as any).Paddle);
+    script.onerror = () => reject(new Error('Failed to load Paddle Checkout JS'));
+    document.head.appendChild(script);
+  });
+}
+
 export const YtWalletModal: React.FC<YtWalletModalProps> = ({
   isOpen,
   onClose,
@@ -66,18 +119,40 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
   userBeans,
   userName,
   userId,
+  userEmail,
   userAvatar,
+  isPremium = false,
+  premiumPlan,
+  premiumExpiresAt,
   onAddCoins,
+  onActivatePremium,
   onRequestCashout,
   cashoutRequests,
   initialTab = 'buy',
 }) => {
-  const { region, countryCode, setManualRegion } = useGeoPayment();
-  const [tab, setTab] = useState<'buy' | 'withdraw'>(initialTab);
-  const [selectedPack, setSelectedPack] = useState<CoinShopPackage>(COIN_PACKAGES[0]);
+  const {
+    region,
+    gateway,
+    countryCode,
+    countryName,
+    flag,
+    currency,
+    countryProfile,
+    countries,
+    setCountryCode,
+  } = useGeoPayment();
+
+  const [tab, setTab] = useState<'buy' | 'premium' | 'withdraw'>(initialTab);
+  const [selectedPack, setSelectedPack] = useState<ServerCoinCatalogItem>(SERVER_COIN_ITEMS[1]);
+  const [selectedPremium, setSelectedPremium] = useState<ServerPremiumCatalogItem>(
+    SERVER_PREMIUM_PLANS[0]
+  );
   const [selectedBuyMethod, setSelectedBuyMethod] = useState<string>('');
   const [selectedWithdrawMethod, setSelectedWithdrawMethod] = useState<string>('');
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [buyFeedback, setBuyFeedback] = useState<string | null>(null);
+  const [pendingSandbox, setPendingSandbox] = useState<PendingSandboxCheckout | null>(null);
 
   const [withdrawBeans, setWithdrawBeans] = useState<string>(String(MIN_WITHDRAW_BEANS));
   const [withdrawAccount, setWithdrawAccount] = useState<string>('');
@@ -87,13 +162,28 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
   React.useEffect(() => {
     if (isOpen) {
       setTab(initialTab);
+      setCheckoutError(null);
     }
   }, [isOpen, initialTab]);
 
+  const localizedCoins = useMemo(() => {
+    return SERVER_COIN_ITEMS.map((item) => ({
+      ...item,
+      price: computeLocalPrice(item.bdt, item.usd, countryProfile),
+    }));
+  }, [countryProfile]);
+
+  const localizedPremiums = useMemo(() => {
+    return SERVER_PREMIUM_PLANS.map((plan) => ({
+      ...plan,
+      price: computeLocalPrice(plan.bdt, plan.usd, countryProfile),
+    }));
+  }, [countryProfile]);
+
   if (!isOpen) return null;
 
-  const isBD = region === 'BD';
-  const buyMethods = isBD ? BUY_METHODS_BD : BUY_METHODS_INTL;
+  const isBD = region === 'BD' || countryCode === 'BD';
+  const buyMethods = isBD ? BUY_METHODS_AAMARPAY : BUY_METHODS_PADDLE;
   const activeBuyMethod =
     buyMethods.find((m) => m.id === selectedBuyMethod) || buyMethods[0];
 
@@ -101,24 +191,206 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
   const activeWithdrawMethod =
     withdrawMethods.find((m) => m.id === selectedWithdrawMethod) || withdrawMethods[0];
 
+  const activeCoinPricing =
+    localizedCoins.find((c) => c.id === selectedPack.id)?.price ||
+    computeLocalPrice(selectedPack.bdt, selectedPack.usd, countryProfile);
+  const activePremiumPricing =
+    localizedPremiums.find((p) => p.id === selectedPremium.id)?.price ||
+    computeLocalPrice(selectedPremium.bdt, selectedPremium.usd, countryProfile);
+
   const beansValueBdt = Math.round(userBeans * COIN_TO_BDT);
   const beansValueUsd = Number((userBeans * COIN_TO_USD).toFixed(2));
   const hostPercent = Math.round(HOST_BEAN_SHARE * 100);
   const appPercent = Math.round(APP_PLATFORM_SHARE * 100);
-
-  // Total estimated gift pool before split so host sees 60% vs 40% clearly
   const estimatedGrossPool = Math.round(userBeans / HOST_BEAN_SHARE);
   const peaceverseShare = Math.max(0, estimatedGrossPool - userBeans);
 
-  const handleBuyCoins = () => {
-    onAddCoins(selectedPack.coins);
-    const priceLabel = isBD
-      ? `৳${selectedPack.bdt.toLocaleString()}`
-      : `$${selectedPack.usd}`;
-    setBuyFeedback(
-      `সফলভাবে +${selectedPack.coins.toLocaleString()} Coins যোগ হয়েছে! (${priceLabel} · ${activeBuyMethod.label})`
-    );
-    window.setTimeout(() => setBuyFeedback(null), 3500);
+  const claimAndApplyOrder = async (tranId: string, methodLabel: string) => {
+    const verifyRes = await fetch(`/api/payments/verify?tran_id=${encodeURIComponent(tranId)}`, {
+      cache: 'no-store',
+    });
+    const verifyData: any = await verifyRes.json().catch(() => null);
+    if (!verifyRes.ok || !verifyData?.ok || !verifyData?.paid) {
+      throw new Error(verifyData?.error || 'Payment verification failed.');
+    }
+
+    if (verifyData.kind === 'premium' && verifyData.premiumPlanId) {
+      if (verifyData.newlyClaimed) {
+        onActivatePremium?.(
+          verifyData.premiumPlanId,
+          Number(verifyData.premiumDays || 30),
+          Number(verifyData.coinsToCredit || 0)
+        );
+      }
+      setBuyFeedback(
+        `প্রিমিয়াম সক্রিয় হয়েছে! +${Number(verifyData.totalPackageCoins || 0).toLocaleString()} Bonus Coins (${verifyData.formattedAmount} · ${methodLabel})`
+      );
+    } else {
+      if (verifyData.newlyClaimed && verifyData.coinsToCredit > 0) {
+        onAddCoins(Number(verifyData.coinsToCredit));
+      }
+      setBuyFeedback(
+        `সফলভাবে +${Number(verifyData.totalPackageCoins || 0).toLocaleString()} Peace Coins যোগ হয়েছে! (${verifyData.formattedAmount} · ${methodLabel})`
+      );
+    }
+    setPendingSandbox(null);
+    window.setTimeout(() => setBuyFeedback(null), 5000);
+  };
+
+  const startGatewayCheckout = async (itemId: string, itemTitle: string, formattedPrice: string, kind: 'coins' | 'premium') => {
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    setBuyFeedback(null);
+
+    try {
+      if (isBD) {
+        const res = await fetch('/api/payments/aamarpay/initiate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            countryCode: 'BD',
+            itemId,
+            userId,
+            userName,
+            userEmail,
+            paymentMethodHint: activeBuyMethod.id,
+          }),
+        });
+        const data: any = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || 'aamarPay checkout could not be started.');
+        }
+
+        if (data.mode === 'aamarpay_redirect' && data.paymentUrl) {
+          window.location.href = data.paymentUrl;
+          return;
+        }
+
+        if (data.mode === 'sandbox_preview') {
+          setPendingSandbox({
+            gateway: 'aamarpay',
+            tranId: data.tranId,
+            previewToken: data.previewToken,
+            itemTitle,
+            formattedAmount: data.formattedAmount || formattedPrice,
+            currency: 'BDT',
+            countryName: 'Bangladesh',
+            kind,
+          });
+          return;
+        }
+      } else {
+        const res = await fetch('/api/payments/paddle/create-checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            countryCode: countryProfile.code,
+            itemId,
+            userId,
+            userName,
+            userEmail,
+          }),
+        });
+        const data: any = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || 'Paddle checkout could not be created.');
+        }
+
+        if (data.mode === 'paddle_checkout' && data.transactionId) {
+          if (data.clientToken) {
+            try {
+              const Paddle = await loadPaddleJsScript();
+              if (Paddle) {
+                if (data.env === 'sandbox' && Paddle.Environment) {
+                  Paddle.Environment.set('sandbox');
+                }
+                Paddle.Initialize({
+                  token: data.clientToken,
+                  eventCallback: async (evt: any) => {
+                    if (evt?.name === 'checkout.completed') {
+                      try {
+                        await fetch('/api/payments/paddle/verify-client', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            tranId: data.tranId,
+                            transactionId: data.transactionId,
+                          }),
+                        });
+                        await claimAndApplyOrder(data.tranId, `Paddle (${data.displayCurrency})`);
+                      } catch (err: any) {
+                        setCheckoutError(err?.message || 'Paddle verification failed.');
+                      }
+                    }
+                  },
+                });
+                Paddle.Checkout.open({ transactionId: data.transactionId });
+                return;
+              }
+            } catch {
+              // Fall back to hosted checkout URL below
+            }
+          }
+          if (data.checkoutUrl) {
+            window.location.href = data.checkoutUrl;
+            return;
+          }
+        }
+
+        if (data.mode === 'sandbox_preview') {
+          setPendingSandbox({
+            gateway: 'paddle',
+            tranId: data.tranId,
+            previewToken: data.previewToken,
+            itemTitle,
+            formattedAmount: data.formattedDisplay || formattedPrice,
+            currency: data.displayCurrency || currency,
+            countryName: countryProfile.name,
+            kind,
+          });
+          return;
+        }
+      }
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Payment initiation failed. Please try again.');
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const handleConfirmSandboxPayment = async () => {
+    if (!pendingSandbox) return;
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    try {
+      const endpoint =
+        pendingSandbox.gateway === 'aamarpay'
+          ? '/api/payments/aamarpay/sandbox-complete'
+          : '/api/payments/paddle/sandbox-complete';
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tranId: pendingSandbox.tranId,
+          previewToken: pendingSandbox.previewToken,
+        }),
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Sandbox confirmation failed.');
+      }
+
+      const gatewayTitle =
+        pendingSandbox.gateway === 'aamarpay'
+          ? `aamarPay (${activeBuyMethod.label})`
+          : `Paddle (${pendingSandbox.currency})`;
+      await claimAndApplyOrder(pendingSandbox.tranId, gatewayTitle);
+    } catch (err: any) {
+      setCheckoutError(err?.message || 'Unable to confirm test payment.');
+    } finally {
+      setCheckoutBusy(false);
+    }
   };
 
   const handleWithdrawSubmit = (e: React.FormEvent) => {
@@ -169,22 +441,44 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
     }
   };
 
+  const formattedExpiry = premiumExpiresAt
+    ? new Date(premiumExpiresAt).toLocaleDateString()
+    : null;
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[92vh] text-zinc-950">
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between bg-white">
           <div className="flex items-center gap-2.5">
-            <span className="w-10 h-10 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center">
-              {tab === 'buy' ? <Coins className="w-5 h-5" /> : <Wallet className="w-5 h-5" />}
+            <span
+              className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                tab === 'premium'
+                  ? 'bg-amber-50 text-amber-600'
+                  : 'bg-emerald-50 text-[#16A34A]'
+              }`}
+            >
+              {tab === 'premium' ? (
+                <Crown className="w-5 h-5" />
+              ) : tab === 'buy' ? (
+                <Coins className="w-5 h-5" />
+              ) : (
+                <Wallet className="w-5 h-5" />
+              )}
             </span>
             <div>
               <h3 className="text-base font-extrabold text-zinc-950">
-                {tab === 'buy' ? 'Buy Peace Coins' : 'Host Wallet & Withdraw'}
+                {tab === 'premium'
+                  ? 'Peaceverse24 Premium'
+                  : tab === 'buy'
+                  ? 'Buy Peace Coins'
+                  : 'Host Wallet & Withdraw'}
               </h3>
               <p className="text-[11px] text-zinc-500">
-                {tab === 'buy'
-                  ? 'শান্তি কয়েন কিনুন · Instant Balance Update'
+                {tab === 'premium'
+                  ? 'Ad-Free ভিডিও ও বোনাস Coins · aamarPay / Paddle'
+                  : tab === 'buy'
+                  ? 'লাইভ ও ভিডিও গিফটের জন্য Peace Coins কিনুন'
                   : `Host ${hostPercent}% Beans · Peaceverse24 ${appPercent}% · Min ৳${MIN_WITHDRAW_BDT}`}
               </p>
             </div>
@@ -199,34 +493,45 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
           </button>
         </div>
 
-        {/* Location Selector + Balances + Page Switch */}
+        {/* Country & Local Currency Auto-Detection Bar */}
         <div className="p-4 bg-zinc-50 border-b border-zinc-200 space-y-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-zinc-800">
-              <Globe className="w-3.5 h-3.5 text-[#16A34A]" />
-              <span>
-                {isBD ? `Bangladesh (${countryCode}) · ৳ BDT` : `International (${countryCode}) · $ USD`}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <label
+                htmlFor="pv-country-currency-select"
+                className="inline-flex items-center gap-1.5 font-extrabold text-zinc-800"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                <span>
+                  {flag} {countryName} ({currency})
+                </span>
+              </label>
+              <select
+                id="pv-country-currency-select"
+                value={countryCode}
+                onChange={(e) => {
+                  setPendingSandbox(null);
+                  setCheckoutError(null);
+                  setCountryCode(e.target.value);
+                }}
+                className="h-9 px-2.5 rounded-lg border border-zinc-300 bg-white text-xs font-bold text-zinc-900 focus:outline-none focus:border-[#16A34A] cursor-pointer max-w-[190px]"
+              >
+                {countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.flag} {c.name} ({c.currency})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] bg-white rounded-xl border border-zinc-200 px-3 py-2">
+              <span className="font-bold text-zinc-700">
+                Gateway:{' '}
+                <strong className="text-[#16A34A]">
+                  {gateway === 'aamarpay' ? 'aamarPay (Bangladesh)' : 'Paddle Worldwide'}
+                </strong>
               </span>
-            </span>
-            <div className="inline-flex rounded-lg bg-zinc-200 p-0.5">
-              <button
-                type="button"
-                onClick={() => setManualRegion('BD')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
-                  isBD ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600'
-                }`}
-              >
-                BD (৳)
-              </button>
-              <button
-                type="button"
-                onClick={() => setManualRegion('INTL')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
-                  !isBD ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600'
-                }`}
-              >
-                International ($)
-              </button>
+              <span className="text-zinc-500 truncate">{countryProfile.localMethodsLabel}</span>
             </div>
           </div>
 
@@ -250,50 +555,128 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
             </div>
           </div>
 
-          {/* Segmented Page Switch: Coin Shop vs Host Wallet */}
-          <div className="grid grid-cols-2 gap-2">
+          {/* 3-Tab Switcher: Coin Shop | Premium | Host Wallet */}
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
-              onClick={() => setTab('buy')}
+              onClick={() => {
+                setPendingSandbox(null);
+                setTab('buy');
+              }}
               className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
                 tab === 'buy'
                   ? 'bg-[#16A34A] text-white'
                   : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
               }`}
             >
-              Coin Shop (Buy Coins)
+              Coin Shop
             </button>
             <button
               type="button"
-              onClick={() => setTab('withdraw')}
+              onClick={() => {
+                setPendingSandbox(null);
+                setTab('premium');
+              }}
+              className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors inline-flex items-center justify-center gap-1 ${
+                tab === 'premium'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>Premium</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingSandbox(null);
+                setTab('withdraw');
+              }}
               className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
                 tab === 'withdraw'
                   ? 'bg-[#16A34A] text-white'
                   : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
               }`}
             >
-              Host Wallet (Withdraw)
+              Withdraw
             </button>
           </div>
         </div>
 
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+          {checkoutError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{checkoutError}</span>
+            </div>
+          )}
+
+          {buyFeedback && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#16A34A]" />
+              <span>{buyFeedback}</span>
+            </div>
+          )}
+
+          {pendingSandbox && tab !== 'withdraw' && (
+            <div className="p-4 rounded-2xl bg-zinc-950 text-white space-y-3 border border-zinc-800">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
+                    {pendingSandbox.gateway === 'aamarpay'
+                      ? 'aamarPay Sandbox Checkout'
+                      : `Paddle Checkout (${pendingSandbox.currency})`}
+                  </p>
+                  <p className="text-sm font-extrabold mt-0.5">{pendingSandbox.itemTitle}</p>
+                </div>
+                <span className="text-lg font-black text-emerald-400 tabular-nums">
+                  {pendingSandbox.formattedAmount}
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-300 leading-relaxed">
+                Transaction ID: <span className="font-mono">{pendingSandbox.tranId}</span> · Country:{' '}
+                {pendingSandbox.countryName}. লাইভ API কী এখনো /admin-এ সেট না করায় এই টেস্ট পেমেন্ট স্যান্ডবক্স মোডে চলছে।
+              </p>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={checkoutBusy}
+                  onClick={() => void handleConfirmSandboxPayment()}
+                  className="flex-1 h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {checkoutBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>Confirm Payment ({pendingSandbox.formattedAmount})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={checkoutBusy}
+                  onClick={() => setPendingSandbox(null)}
+                  className="h-11 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {tab === 'buy' ? (
-            /* ===================================================== */
-            /* 3. COIN SHOP PAGE: "Buy Peace Coins"                  */
-            /* ===================================================== */
+            /* COIN SHOP TAB */
             <div className="space-y-4">
               <div>
                 <p className="text-xs font-extrabold text-zinc-900 mb-2">
-                  Select Coin Package · প্যাকেজ বাছাই করুন
+                  Select Peace Coin Package ({countryProfile.currency}) · প্যাকেজ বাছাই করুন
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
-                  {COIN_PACKAGES.map((pkg) => {
-                    const active = selectedPack.coins === pkg.coins;
+                  {localizedCoins.map((pkg) => {
+                    const active = selectedPack.id === pkg.id;
                     return (
                       <button
-                        key={pkg.coins}
+                        key={pkg.id}
                         type="button"
                         onClick={() => setSelectedPack(pkg)}
                         className={`p-3.5 rounded-2xl border text-left cursor-pointer transition-all relative ${
@@ -308,23 +691,28 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
                           </span>
                           <Coins className="w-4 h-4 text-[#16A34A]" />
                         </div>
-                        <p className="text-xs font-extrabold text-[#16A34A] mt-1 tabular-nums">
-                          {pkg.bdt.toLocaleString()} Taka / ${pkg.usd}
+                        <p className="text-sm font-extrabold text-[#16A34A] mt-1 tabular-nums">
+                          {pkg.price.formattedDisplay}
                         </p>
+                        {!isBD && pkg.price.chargeCurrency !== countryProfile.currency && (
+                          <p className="text-[10px] text-zinc-500 mt-0.5 tabular-nums">
+                            ≈ ${pkg.usd} USD settled
+                          </p>
+                        )}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Payment Options based on Region */}
+              {/* Payment Options based on Gateway */}
               <div className="space-y-2">
                 <p className="text-xs font-extrabold text-zinc-900">
                   {isBD
-                    ? 'Payment Method (Bangladesh): bKash / Nagad'
-                    : 'Payment Method (International): Google Play / Visa & Mastercard'}
+                    ? 'Payment Method (aamarPay BD): bKash / Nagad / Rocket / Cards'
+                    : `Payment Method (Paddle · ${countryProfile.currency})`}
                 </p>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className={`grid gap-2 ${isBD ? 'grid-cols-3' : 'grid-cols-2'}`}>
                   {buyMethods.map((m) => {
                     const active = activeBuyMethod.id === m.id;
                     return (
@@ -332,7 +720,7 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
                         key={m.id}
                         type="button"
                         onClick={() => setSelectedBuyMethod(m.id)}
-                        className={`h-11 px-3 rounded-xl border text-xs font-extrabold cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                        className={`h-11 px-2.5 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors flex items-center justify-center text-center ${
                           active
                             ? 'border-[#16A34A] bg-emerald-50 text-emerald-950 ring-1 ring-[#16A34A]'
                             : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50'
@@ -345,28 +733,122 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
                 </div>
               </div>
 
-              {buyFeedback && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#16A34A]" />
-                  <span>{buyFeedback}</span>
+              <button
+                type="button"
+                disabled={checkoutBusy}
+                onClick={() =>
+                  void startGatewayCheckout(
+                    selectedPack.id,
+                    selectedPack.label,
+                    activeCoinPricing.formattedDisplay,
+                    'coins'
+                  )
+                }
+                className="w-full h-12 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+              >
+                {checkoutBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CreditCard className="w-4 h-4" />
+                )}
+                <span>
+                  Pay {activeCoinPricing.formattedDisplay} via{' '}
+                  {isBD ? 'aamarPay' : 'Paddle'} ({selectedPack.coins.toLocaleString()} Coins)
+                </span>
+              </button>
+            </div>
+          ) : tab === 'premium' ? (
+            /* PREMIUM MEMBERSHIP TAB */
+            <div className="space-y-4">
+              {isPremium && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Crown className="w-5 h-5 text-amber-600 fill-amber-400 shrink-0" />
+                    <div>
+                      <p className="text-xs font-extrabold text-amber-950">
+                        Peaceverse24 Premium সক্রিয় আছে
+                      </p>
+                      <p className="text-[11px] text-amber-800">
+                        {premiumPlan === 'premium_annual' ? 'Annual Plan' : 'Monthly Plan'}
+                        {formattedExpiry ? ` · Valid until ${formattedExpiry}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-extrabold text-amber-800">Ad-Free</span>
                 </div>
               )}
 
+              <div className="space-y-2.5">
+                {localizedPremiums.map((plan) => {
+                  const active = selectedPremium.id === plan.id;
+                  return (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      onClick={() => setSelectedPremium(plan)}
+                      className={`w-full p-4 rounded-2xl border text-left cursor-pointer transition-all ${
+                        active
+                          ? 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20'
+                          : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-extrabold text-zinc-950">{plan.title}</p>
+                          <p className="text-xs text-zinc-600 mt-0.5">{plan.titleBn}</p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-base font-black text-amber-700 tabular-nums">
+                            {plan.price.formattedDisplay}
+                          </p>
+                          <p className="text-[10px] font-bold text-zinc-500">
+                            {plan.durationDays >= 365 ? 'per year' : 'per month'}
+                          </p>
+                        </div>
+                      </div>
+                      <ul className="mt-2.5 space-y-1">
+                        {plan.perks.map((perk) => (
+                          <li
+                            key={perk}
+                            className="text-[11px] text-zinc-700 flex items-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                            <span>{perk}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </button>
+                  );
+                })}
+              </div>
+
               <button
                 type="button"
-                onClick={handleBuyCoins}
-                className="w-full h-12 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-extrabold text-sm cursor-pointer transition-colors shadow-sm"
+                disabled={checkoutBusy}
+                onClick={() =>
+                  void startGatewayCheckout(
+                    selectedPremium.id,
+                    selectedPremium.title,
+                    activePremiumPricing.formattedDisplay,
+                    'premium'
+                  )
+                }
+                className="w-full h-12 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
               >
-                Pay {isBD ? `${selectedPack.bdt.toLocaleString()} Taka` : `$${selectedPack.usd}`} via{' '}
-                {activeBuyMethod.label} ({selectedPack.coins.toLocaleString()} Coins)
+                {checkoutBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Crown className="w-4 h-4" />
+                )}
+                <span>
+                  Subscribe {activePremiumPricing.formattedDisplay} via{' '}
+                  {isBD ? 'aamarPay (BD)' : `Paddle (${countryProfile.currency})`}
+                </span>
               </button>
             </div>
           ) : (
-            /* ===================================================== */
-            /* 4. HOST WALLET: 60% Host / 40% Peaceverse24           */
-            /* ===================================================== */
+            /* HOST WALLET WITHDRAW TAB */
             <form onSubmit={handleWithdrawSubmit} className="space-y-4">
-              {/* Revenue Split Transparency Card */}
               <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-extrabold">
                   <span className="text-zinc-900">Revenue Split · আয়ের হিসাব</span>
@@ -404,7 +886,6 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
                 </p>
               </div>
 
-              {/* Withdraw Payment Method Buttons */}
               <div className="space-y-2">
                 <p className="text-xs font-extrabold text-zinc-900">
                   {isBD
