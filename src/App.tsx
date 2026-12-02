@@ -37,6 +37,7 @@ import { YtGiftModal } from './components/youtube/YtGiftModal';
 import { YtWalletModal } from './components/youtube/YtWalletModal';
 import { YtReportBlockModal } from './components/youtube/YtReportBlockModal';
 import { YtShareModal, ShareTargetPayload } from './components/youtube/YtShareModal';
+import { isShortDurationPost } from './utils/videoDuration';
 import { SHOWCASE_VIDEOS } from './data/youtubeShowcase';
 import { PeaceGift, calculateGiftSplit } from './data/peaceGifts';
 import { AdminMasterHub } from './components/admin/AdminMasterHub';
@@ -230,6 +231,8 @@ export default function App() {
   const [guestBrowseMode] = useState<boolean>(true);
   const [googleLoginBusy, setGoogleLoginBusy] = useState<boolean>(false);
   const [showCreateChannelModal, setShowCreateChannelModal] = useState<boolean>(false);
+  const [pendingCreateChannelAfterAuth, setPendingCreateChannelAfterAuth] =
+    useState<boolean>(false);
   const [authModalInitialShowEmail, setAuthModalInitialShowEmail] = useState<boolean>(false);
   const [watchingVideoPost, setWatchingVideoPost] = useState<PostItem | null>(null);
   const [showYtUpload, setShowYtUpload] = useState(false);
@@ -772,7 +775,7 @@ export default function App() {
         const isDefaultCover = (url?: string) => !url || url === USER_PROFILE.coverPhoto;
         const resolvedAvatar =
           usr.photoURL ||
-          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(resolvedName)}&backgroundColor=1877f2,0ea5e9,3b82f6`;
+          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(resolvedName)}&chars=1&backgroundColor=16a34a,1877f2,0ea5e9`;
 
         let initialPreservedAvatar = '';
         let localChannelCreated = false;
@@ -940,6 +943,8 @@ export default function App() {
               avatar: nextAvatar,
               coverPhoto: nextCoverPhoto,
               isCreator: resolvedIsCreator,
+              channelType: prev.channelType || remote.channelType,
+              channelCategory: prev.channelCategory || remote.channelCategory || '',
               channelName: prev.channelName || remote.channelName || '',
               channelHandle: prev.channelHandle || remote.channelHandle || '',
               channelAvatar: prev.channelAvatar || remote.channelAvatar || '',
@@ -2785,20 +2790,32 @@ export default function App() {
         setAccountReactivatedToast(
           localHasChannel
             ? `স্বাগতম, ${usr.displayName || 'Creator'}!`
-            : `আপনার মেইল আইডি (${usr.email || 'Gmail'}) চালু হয়েছে! চ্যানেল তৈরি করতে নাম ও ফোন নাম্বার দিন।`
+            : `আপনার মেইন আইডি (${usr.email || 'Google'}) চালু হয়েছে! চ্যানেলের ধরন ও তথ্য দিন।`
         );
         setTimeout(() => setAccountReactivatedToast(null), 4500);
+        if (pendingCreateChannelAfterAuth && !localHasChannel) {
+          setPendingCreateChannelAfterAuth(false);
+          fetchUserProfileFromFirestore(usr.uid)
+            .then((remote) => {
+              if (!remote?.isCreator) setShowCreateChannelModal(true);
+            })
+            .catch(() => setShowCreateChannelModal(true));
+        }
       }
     } catch (err: any) {
       const code = err?.code || '';
       if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        setAuthModalInitialShowEmail(false);
+        setAuthModalInitialShowEmail(true);
         setShowAuthModal(true);
+        setAccountReactivatedToast(
+          'Google Sign-In পপআপ চালু হয়নি — Email দিয়ে সাথে সাথে আপনার Main ID চালু করুন।'
+        );
+        setTimeout(() => setAccountReactivatedToast(null), 5000);
       }
     } finally {
       setGoogleLoginBusy(false);
     }
-  }, [googleLoginBusy]);
+  }, [googleLoginBusy, pendingCreateChannelAfterAuth]);
 
   const handleSaveChannelProfile = React.useCallback(
     async (updated: UserProfile) => {
@@ -2822,6 +2839,8 @@ export default function App() {
     const cleared: UserProfile = {
       ...userProfile,
       isCreator: false,
+      channelType: undefined,
+      channelCategory: '',
       channelName: '',
       channelHandle: '',
       channelAvatar: '',
@@ -2842,16 +2861,14 @@ export default function App() {
 
   const openCreateOrUpload = React.useCallback(
     (mode: 'choose' | 'video' | 'short' = 'choose') => {
-      requireAuthOrRun(() => {
-        if (!userProfile.isCreator) {
-          setShowCreateChannelModal(true);
-          return;
-        }
-        setYtUploadMode(mode);
-        setShowYtUpload(true);
-      });
+      if (!userProfile.isCreator) {
+        setShowCreateChannelModal(true);
+        return;
+      }
+      setYtUploadMode(mode);
+      setShowYtUpload(true);
     },
-    [requireAuthOrRun, userProfile.isCreator]
+    [userProfile.isCreator]
   );
 
   useHistoryBack(Boolean(watchingVideoPost), () => setWatchingVideoPost(null), 'yt-watch');
@@ -3018,6 +3035,18 @@ export default function App() {
   const activeWatchingPost = watchingVideoPost
     ? youtubeFeedPosts.find((p) => p.id === watchingVideoPost.id) || watchingVideoPost
     : null;
+  const handleWatchVideoOrShort = React.useCallback(
+    (post: PostItem) => {
+      if (isShortDurationPost(post)) {
+        setWatchingVideoPost(null);
+        setActiveReelPostId(post.id);
+        navigateToTab('shorts');
+      } else {
+        setWatchingVideoPost(post);
+      }
+    },
+    [navigateToTab]
+  );
   const isShortsTab = currentTab === 'shorts' || currentTab === 'reels';
   const navActiveTab: 'home' | 'shorts' | 'live' | 'profile' =
     currentTab === 'live'
@@ -3152,7 +3181,7 @@ export default function App() {
             launchModalTick={liveLaunchTick}
             requestedRoomId={liveRequestedRoomId}
             requestedRoomTick={liveRequestedRoomTick}
-            onRequireCreateChannel={() => requireAuthOrRun(() => setShowCreateChannelModal(true))}
+            onRequireCreateChannel={() => setShowCreateChannelModal(true)}
             onDeductCoinsAndAwardBeans={(coins, isHost) =>
               handleSendPeaceGiftAmount(coins, isHost)
             }
@@ -3213,21 +3242,24 @@ export default function App() {
             userProfile={effectiveProfile}
             isAuthenticated={Boolean(firebaseUser)}
             myPosts={userPosts}
+            savedPosts={youtubeFeedPosts.filter((p) => p.isSaved)}
             liveRooms={liveRooms}
             initialTab={studioTab}
             blockedCreatorIds={blockedCreatorIds}
             followsTick={followsTick}
             onBack={() => navigateToTab('home')}
-            onWatchVideo={(p) => setWatchingVideoPost(p)}
+            onWatchVideo={handleWatchVideoOrShort}
             onOpenWallet={() => {
               setWalletInitialTab('withdraw');
               setShowGoldenWallet(true);
             }}
             onOpenAuth={() => {
+              setPendingCreateChannelAfterAuth(true);
               setAuthModalInitialShowEmail(true);
               setShowAuthModal(true);
             }}
             onContinueWithGoogle={() => {
+              setPendingCreateChannelAfterAuth(true);
               void handleContinueWithGoogle();
             }}
             onOpenCreateChannel={() => setShowCreateChannelModal(true)}
@@ -3282,7 +3314,7 @@ export default function App() {
             onClearSearch={() => setSearchQuery('')}
             followsTick={followsTick}
             onToggleSubscribe={handleToggleSubscribeCreator}
-            onWatchVideo={(p) => setWatchingVideoPost(p)}
+            onWatchVideo={handleWatchVideoOrShort}
             onOpenShortsAt={(id) => {
               setActiveReelPostId(id || null);
               navigateToTab('shorts');
@@ -3293,7 +3325,7 @@ export default function App() {
               navigateToTab('live');
             }}
             onToggleLike={(postId) => handleToggleReaction(postId, 'like')}
-            onOpenComments={(p) => setWatchingVideoPost(p)}
+            onOpenComments={handleWatchVideoOrShort}
             onShare={handleOpenSharePostModal}
             onToggleSave={handleToggleSave}
             onOpenGift={(p) => requireAuthOrRun(() => setSelectedGiftPost(p))}
@@ -3325,8 +3357,19 @@ export default function App() {
         <YtBottomNav
           activeTab={navActiveTab}
           liveRoomsCount={liveRooms.length}
-          userAvatar={effectiveProfile.channelAvatar || effectiveProfile.avatar}
-          userName={effectiveProfile.channelName || effectiveProfile.name}
+          hasChannel={Boolean(effectiveProfile.isCreator)}
+          isAuthenticated={Boolean(firebaseUser)}
+          userAvatar={
+            effectiveProfile.isCreator
+              ? effectiveProfile.channelAvatar || effectiveProfile.avatar
+              : effectiveProfile.avatar
+          }
+          userName={
+            effectiveProfile.isCreator
+              ? effectiveProfile.channelName || effectiveProfile.name
+              : effectiveProfile.name
+          }
+          userEmail={effectiveProfile.email}
           onSelectHome={() => navigateToTab('home')}
           onSelectShorts={() => navigateToTab('shorts')}
           onOpenCreate={() => openCreateOrUpload('choose')}
@@ -3385,9 +3428,11 @@ export default function App() {
         }}
       />
 
-      {/* 5. Full YouTube Watch Modal (16:9 Video / Subscribe + Bell / Like / Comment / Save / Share / Gift / Report) */}
+      {/* 5. Full YouTube Watch Modal (16:9 Video / Subscribe + Bell / Like / Comment / Save / Share / Gift / Report + 3m+ Up Next) */}
       <YtVideoWatchModal
         post={activeWatchingPost}
+        relatedPosts={youtubeFeedPosts}
+        onSelectVideo={handleWatchVideoOrShort}
         onClose={() => setWatchingVideoPost(null)}
         userProfile={effectiveProfile}
         isSubscribed={
@@ -3556,8 +3601,11 @@ export default function App() {
         onClose={() => {
           setShowAuthModal(false);
           setAuthModalInitialShowEmail(false);
+          setPendingCreateChannelAfterAuth(false);
         }}
         onSuccess={(usr) => {
+          const shouldOpenChannelOptions = pendingCreateChannelAfterAuth;
+          setPendingCreateChannelAfterAuth(false);
           setUserProfile((prev) => ({
             ...prev,
             id: usr.uid,
@@ -3565,6 +3613,20 @@ export default function App() {
             email: usr.email || prev.email,
             avatar: usr.photoURL || prev.avatar,
           }));
+          if (shouldOpenChannelOptions) {
+            let localHasChannel = false;
+            try {
+              localHasChannel =
+                localStorage.getItem(`peaceverse_channel_created_${usr.uid}`) === 'true';
+            } catch {}
+            if (!localHasChannel) {
+              fetchUserProfileFromFirestore(usr.uid)
+                .then((remote) => {
+                  if (!remote?.isCreator) setShowCreateChannelModal(true);
+                })
+                .catch(() => setShowCreateChannelModal(true));
+            }
+          }
         }}
       />
 

@@ -276,7 +276,7 @@ export const FbEditProfileModal: React.FC<FbEditProfileModalProps> = ({
               ⚠️ {uploadError}
             </div>
           )}
-          {/* 1. Name & Profile/Mail ID Category Section */}
+          {/* 1. Name & Profile/Main ID Category Section */}
           <div className="bg-white border border-[#E4E6EB] rounded-xl p-3.5 space-y-3">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-[#65676B] block">নাম (Profile Name)</label>
@@ -291,7 +291,7 @@ export const FbEditProfileModal: React.FC<FbEditProfileModalProps> = ({
 
             <div className="space-y-1.5 pt-2 border-t border-[#E4E6EB]">
               <label className="text-xs font-bold text-[#65676B] block">
-                প্রোফাইল / মেইল আইডি ক্যাটাগরি (Profile Category)
+                প্রোফাইল / মেইন আইডি ক্যাটাগরি (Profile Category)
               </label>
               <select
                 value={
@@ -317,7 +317,7 @@ export const FbEditProfileModal: React.FC<FbEditProfileModalProps> = ({
                 )}
               </select>
               <p className="text-[11px] text-[#65676B]">
-                আপনার প্রোফাইল ও মেইল আইডির ধরন (যেমন Digital Creator, Personal Account, Entrepreneur) নির্ধারণ করুন।
+                আপনার প্রোফাইল ও মেইন আইডির ধরন (যেমন Digital Creator, Personal Account, Entrepreneur) নির্ধারণ করুন।
               </p>
             </div>
           </div>

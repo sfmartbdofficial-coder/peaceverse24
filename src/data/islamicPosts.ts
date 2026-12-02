@@ -10,7 +10,7 @@ import {
 
 export const USER_PROFILE: UserProfile = {
   name: 'Member',
-  avatar: 'https://api.dicebear.com/7.x/initials/svg?seed=Peaceverse&backgroundColor=1877f2,0ea5e9,3b82f6',
+  avatar: 'https://api.dicebear.com/7.x/initials/svg?seed=User&chars=1&backgroundColor=16a34a,1877f2,0ea5e9',
   coverPhoto: 'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?auto=format&fit=crop&w=1200&q=80',
   friendsCount: 0,
   location: '',

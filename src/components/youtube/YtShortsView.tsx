@@ -24,6 +24,11 @@ import {
 } from '../../lib/mediaStorage';
 import { isTargetFollowedLocally } from '../../lib/firebase';
 import { YtCommentsPanel } from './YtCommentsPanel';
+import {
+  isShortDurationPost,
+  parsePostDurationSeconds,
+  SHORT_VIDEO_MAX_SECONDS,
+} from '../../utils/videoDuration';
 
 interface YtShortsViewProps {
   posts: PostItem[];
@@ -45,7 +50,7 @@ interface YtShortsViewProps {
   onOpenReportBlock: (post: PostItem) => void;
 }
 
-const MAX_SHORT_DURATION_SEC = 180; // 3 minutes (YouTube Shorts 15s - 3m rule)
+const MAX_SHORT_DURATION_SEC = SHORT_VIDEO_MAX_SECONDS; // 3 minutes (1s - 3m TikTok-style Shorts rule)
 
 function formatCompactCount(num: number): string {
   if (!Number.isFinite(num) || num <= 0) return '0';
@@ -102,13 +107,9 @@ function isRealVideoSource(url?: string): boolean {
 }
 
 function parseDurationSeconds(post: PostItem): number {
-  if (typeof post.durationSeconds === 'number' && post.durationSeconds > 0) {
-    return Math.min(MAX_SHORT_DURATION_SEC, Math.round(post.durationSeconds));
-  }
-  const raw = (post.duration || '').trim();
-  const parts = raw.split(':').map((n) => Number(n));
-  if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-    return Math.min(MAX_SHORT_DURATION_SEC, Math.max(15, parts[0] * 60 + parts[1]));
+  const parsed = parsePostDurationSeconds(post);
+  if (parsed > 0) {
+    return Math.min(MAX_SHORT_DURATION_SEC, Math.max(1, parsed));
   }
   return 45;
 }
@@ -522,22 +523,15 @@ export const YtShortsView: React.FC<YtShortsViewProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Rule: Shorts = 15 seconds to 3 minutes (180s) max; anything > 3m is Long Video, not Shorts
+  // Rule: Shorts = 1 second to 3 minutes (180s) max; anything > 3m is Long YouTube Video
   const shorts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     const list = posts.filter((p) => {
-      if (p.status === 'blocked' || p.status === 'rejected') return false;
+      if (p.status === 'blocked' || p.status === 'rejected' || p.status === 'draft') return false;
       if (blockedSet.has(p.authorId || p.author.name) || blockedSet.has(p.author.name)) {
         return false;
       }
-      const dur = typeof p.durationSeconds === 'number' ? p.durationSeconds : 0;
-      if (dur > MAX_SHORT_DURATION_SEC) return false;
-
-      const isShortCandidate =
-        p.isShort ||
-        p.videoKind === 'reel' ||
-        (dur >= 15 && dur <= MAX_SHORT_DURATION_SEC);
-      if (!isShortCandidate) return false;
+      if (!isShortDurationPost(p)) return false;
 
       if (q) {
         const hay = `${p.contentBangla || ''} ${p.author.name} ${(p.hashtags || []).join(' ')}`.toLowerCase();

@@ -25,7 +25,7 @@ export const FACEBOOK_PAGE_CATEGORIES: CategoryOptionItem[] = [
 ];
 
 /**
- * Mail ID / Personal Profile Categories (প্রোফাইল / মেইল আইডি ক্যাটাগরি)
+ * Main ID / Personal Profile Categories (প্রোফাইল / মেইন আইডি ক্যাটাগরি)
  */
 export const PROFILE_ACCOUNT_CATEGORIES: CategoryOptionItem[] = [
   { value: 'Personal Account (সাধারণ প্রোফাইল)', labelBn: 'সাধারণ প্রোফাইল', labelEn: 'Personal Account' },

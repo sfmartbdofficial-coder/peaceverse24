@@ -15,6 +15,7 @@ import { PeaceLiveRoom, PostItem, SearchedUserProfile } from '../../types';
 import { YtVideoCard } from './YtVideoCard';
 import { isTargetFollowedLocally } from '../../lib/firebase';
 import { useResolvedMediaUrl } from '../../lib/mediaStorage';
+import { isShortDurationPost } from '../../utils/videoDuration';
 
 interface YtHomeFeedProps {
   posts: PostItem[];
@@ -216,25 +217,14 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
     );
   }, [isSearchActive, searchedUsers, blockedSet]);
 
+  // 1s to 3m (<= 180s) -> TikTok-style Short
   const shortsList = useMemo(() => {
-    return unblockedVideoPosts.filter((p) => {
-      const dur = typeof p.durationSeconds === 'number' ? p.durationSeconds : 0;
-      if (dur > 180) return false;
-      return (
-        p.isShort ||
-        p.videoKind === 'reel' ||
-        (dur >= 15 && dur <= 180)
-      );
-    });
+    return unblockedVideoPosts.filter((p) => isShortDurationPost(p));
   }, [unblockedVideoPosts]);
 
+  // 3m+ (> 180s) -> YouTube-style Long Video
   const mainVideos = useMemo(() => {
-    const nonShorts = unblockedVideoPosts.filter((p) => {
-      const dur = typeof p.durationSeconds === 'number' ? p.durationSeconds : 0;
-      if (dur > 180) return true;
-      return !p.isShort && p.videoKind !== 'reel';
-    });
-    return nonShorts.length > 0 ? nonShorts : unblockedVideoPosts;
+    return unblockedVideoPosts.filter((p) => !isShortDurationPost(p));
   }, [unblockedVideoPosts]);
 
   return (
@@ -477,9 +467,10 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         </section>
       )}
 
-      {/* Main Vertical YouTube Video & Posts Feed */}
+      {/* Main Vertical YouTube Video & Posts Feed (3m+ YouTube Style) */}
       {mainVideos.length === 0 ? (
-        isSearchActive && (visibleSearchedUsers.length > 0 || visibleLiveRooms.length > 0) ? null : (
+        (isSearchActive && (visibleSearchedUsers.length > 0 || visibleLiveRooms.length > 0 || shortsList.length > 0)) ||
+        (!isSearchActive && (shortsList.length > 0 || visibleLiveRooms.length > 0)) ? null : (
           <div className="px-4 py-16 text-center max-w-md mx-auto space-y-3">
             <div className="w-14 h-14 rounded-2xl bg-zinc-100 text-zinc-500 flex items-center justify-center mx-auto">
               <SearchX className="w-7 h-7" />

@@ -1,16 +1,40 @@
 import React from 'react';
 import { Home, Film, Plus, Radio, User } from 'lucide-react';
+import { isDefaultGeneratedAvatar } from '../../lib/firebase';
 
 interface YtBottomNavProps {
   activeTab: 'home' | 'shorts' | 'live' | 'profile';
   liveRoomsCount?: number;
+  hasChannel?: boolean;
+  isAuthenticated?: boolean;
   userAvatar?: string;
   userName?: string;
+  userEmail?: string;
   onSelectHome: () => void;
   onSelectShorts: () => void;
   onOpenCreate: () => void;
   onSelectLive: () => void;
   onSelectProfile: () => void;
+}
+
+function getMailInitial(name?: string, email?: string): string {
+  const cleanName = (name || '').trim();
+  if (
+    cleanName &&
+    cleanName.toLowerCase() !== 'member' &&
+    cleanName.toLowerCase() !== 'user' &&
+    cleanName.toLowerCase() !== 'guest' &&
+    cleanName.toLowerCase() !== 'my channel'
+  ) {
+    const ch = cleanName.replace(/[^a-zA-Z0-9\u0980-\u09FF]/g, '').charAt(0);
+    if (ch) return ch.toUpperCase();
+  }
+  const cleanEmail = (email || '').trim();
+  if (cleanEmail) {
+    const ch = cleanEmail.replace(/[^a-zA-Z0-9]/g, '').charAt(0);
+    if (ch) return ch.toUpperCase();
+  }
+  return '';
 }
 
 /**
@@ -19,19 +43,26 @@ interface YtBottomNavProps {
  * 2. Shorts
  * 3. + Upload (Center Big Button)
  * 4. Live
- * 5. My Channel
+ * 5. You (Main ID Logo before Channel) / My Channel (After Channel created)
  */
 export const YtBottomNav: React.FC<YtBottomNavProps> = ({
   activeTab,
   liveRoomsCount = 0,
+  hasChannel = false,
+  isAuthenticated = false,
   userAvatar,
-  userName = 'My Channel',
+  userName = 'You',
+  userEmail,
   onSelectHome,
   onSelectShorts,
   onOpenCreate,
   onSelectLive,
   onSelectProfile,
 }) => {
+  const hasRealAvatar = Boolean(userAvatar && !isDefaultGeneratedAvatar(userAvatar));
+  const initialLetter = getMailInitial(userName, userEmail);
+  const labelText = hasChannel ? 'My Channel' : 'You';
+
   return (
     <nav
       aria-label="Primary Navigation"
@@ -94,16 +125,16 @@ export const YtBottomNav: React.FC<YtBottomNavProps> = ({
           <span className="text-[10px] sm:text-[11px] font-bold leading-none">Live</span>
         </button>
 
-        {/* 5. My Channel */}
+        {/* 5. You (Main ID Logo) OR My Channel (after channel creation) */}
         <button
           type="button"
           onClick={onSelectProfile}
-          aria-label="My Channel"
+          aria-label={labelText}
           className={`flex flex-col items-center justify-center gap-0.5 h-12 cursor-pointer transition-colors ${
             activeTab === 'profile' ? 'text-[#16A34A]' : 'text-zinc-600 hover:text-zinc-950'
           }`}
         >
-          {userAvatar ? (
+          {hasRealAvatar ? (
             <span
               className={`w-6 h-6 rounded-full overflow-hidden border-2 transition-colors ${
                 activeTab === 'profile' ? 'border-[#16A34A]' : 'border-zinc-300'
@@ -111,11 +142,19 @@ export const YtBottomNav: React.FC<YtBottomNavProps> = ({
             >
               <img src={userAvatar} alt={userName} className="w-full h-full object-cover" />
             </span>
+          ) : isAuthenticated && initialLetter ? (
+            <span
+              className={`w-6 h-6 rounded-full bg-[#16A34A] text-white text-[11px] font-extrabold flex items-center justify-center border-2 transition-colors ${
+                activeTab === 'profile' ? 'border-zinc-950' : 'border-emerald-200'
+              }`}
+            >
+              {initialLetter}
+            </span>
           ) : (
             <User className="w-5 h-5 sm:w-6 sm:h-6" strokeWidth={activeTab === 'profile' ? 2.4 : 2} />
           )}
           <span className="text-[10px] sm:text-[11px] font-bold leading-none truncate max-w-full px-0.5">
-            My Channel
+            {labelText}
           </span>
         </button>
       </div>

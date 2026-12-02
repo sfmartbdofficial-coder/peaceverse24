@@ -161,16 +161,17 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
     }
 
     const dur = await readVideoDuration(file);
-    if (isShortMode && dur > 0 && dur < 15) {
-      setErrorMsg(
-        `Peace Shorts must be 15s - 3m (detected ${Math.round(dur)}s).`
-      );
-      return;
-    }
-    if (isShortMode && dur > 180) {
+    if (dur > 0 && dur <= 180) {
+      if (!isShortMode) {
+        setStep('short');
+        setInfoMsg(
+          `ভিডিওটি ${formatSeconds(dur)} (1s–3m) — স্বয়ংক্রিয়ভাবে ফুল-স্ক্রিন Peace Short হিসেবে সেট করা হয়েছে।`
+        );
+      }
+    } else if (dur > 180 && isShortMode) {
       setStep('video');
       setInfoMsg(
-        `Video duration is ${formatSeconds(dur)} (over 3 minutes) — automatically set as Long Video.`
+        `ভিডিওটি ${formatSeconds(dur)} (3m+) — স্বয়ংক্রিয়ভাবে Long Video হিসেবে সেট করা হয়েছে।`
       );
     }
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
@@ -250,7 +251,11 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         .slice(0, 8);
 
       const finalIsShort =
-        mediaKind === 'video' ? isShortMode && !(videoDurationSec > 180) : isShortMode;
+        mediaKind === 'video'
+          ? videoDurationSec > 0
+            ? videoDurationSec <= 180
+            : isShortMode
+          : isShortMode;
       const attachedMusic: BackgroundMusicTrack | undefined = selectedMusic
         ? { ...selectedMusic, volume: musicVolume, copyrightSafe: true, source: 'Jamendo Music' }
         : undefined;
@@ -356,8 +361,8 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
               {step === 'choose'
                 ? 'Create on Peaceverse24'
                 : isShortMode
-                ? 'Upload Peace Short (15s - 3m)'
-                : 'Upload Peace Video'}
+                ? 'Upload Peace Short (1s - 3m)'
+                : 'Upload Peace Video (3m+)'}
             </h3>
           </div>
           <button
@@ -383,9 +388,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 <Video className="w-6 h-6" />
               </span>
               <div>
-                <p className="text-sm font-extrabold text-zinc-950">Upload Video</p>
+                <p className="text-sm font-extrabold text-zinc-950">Upload Video (3m+)</p>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Lectures, Quran tilawat, Nasheed, or Kids stories (16:9 YouTube style)
+                  3m+ ভিডিও হোম ফিডে ফুল-প্লেয়ারে দেখা যাবে · 1s–3m হলে অটো Short হবে
                 </p>
               </div>
             </button>
@@ -399,9 +404,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 <Film className="w-6 h-6" />
               </span>
               <div>
-                <p className="text-sm font-extrabold text-zinc-950">Upload Peace Short</p>
+                <p className="text-sm font-extrabold text-zinc-950">Upload Peace Short (1s - 3m)</p>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Peace Shorts (15s - 3m) · Over 3m becomes Long Video automatically
+                  1s থেকে 3m পর্যন্ত শর্ট ভিডিও ভার্টিকাল ফিডে চলবে · 3m+ হলে Long Video হবে
                 </p>
               </div>
             </button>
@@ -479,7 +484,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                     <div className="py-4 space-y-1.5">
                       <Upload className="w-7 h-7 text-[#DC2626] mx-auto" />
                       <p className="text-sm font-extrabold text-zinc-900">
-                        Choose {isShortMode ? 'Short Video (15s - 3m) or Photo' : 'Video or Photo'}
+                        Choose {isShortMode ? 'Short Video (1s - 3m) or Photo' : 'Video (3m+) or Photo'}
                       </p>
                       <p className="text-xs text-zinc-500">
                         MP4, MOV, WebM or JPG, PNG · Halal &amp; Peaceful only

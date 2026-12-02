@@ -237,6 +237,8 @@ export interface ChatFriend {
   messages: ChatMessage[];
 }
 
+export type ChannelTypeId = 'business' | 'creator' | 'personal' | 'community' | 'media';
+
 export interface UserProfile {
   id?: string;
   email?: string;
@@ -261,6 +263,8 @@ export interface UserProfile {
   relationship?: string;
   website?: string;
   phone?: string;
+  channelType?: ChannelTypeId;
+  channelCategory?: string;
   channelName?: string;
   channelHandle?: string;
   channelAvatar?: string;

@@ -65,7 +65,20 @@ export const FirebaseAuthModal: React.FC<FirebaseAuthModalProps> = ({
         }, 450);
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not sign in with Google.');
+      const code = String(err?.code || '');
+      if (
+        code === 'auth/unauthorized-domain' ||
+        code === 'auth/operation-not-allowed' ||
+        String(err?.message || '').toLowerCase().includes('invalid_client')
+      ) {
+        setErrorMsg(
+          'এই ডোমেইনে Google OAuth কনফিগার করা বাকি আছে — নিচে Email & Password দিয়ে সাথে সাথেই আপনার Main ID চালু করতে পারবেন।'
+        );
+        setShowEmailForm(true);
+      } else {
+        setErrorMsg(err?.message || 'Could not sign in with Google.');
+        setShowEmailForm(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -93,18 +106,18 @@ export const FirebaseAuthModal: React.FC<FirebaseAuthModalProps> = ({
           }, 450);
         }
       } else if (tab === 'register') {
-        const cleanChannel = sanitizeInput(channelName.trim());
-        if (!cleanChannel) {
-          setErrorMsg('Please enter your channel name.');
+        const cleanName = sanitizeInput(channelName.trim());
+        if (!cleanName) {
+          setErrorMsg('অনুগ্রহ করে আপনার নাম লিখুন।');
           setLoading(false);
           return;
         }
         try {
-          localStorage.setItem('peaceverse_registered_name', cleanChannel);
+          localStorage.setItem('peaceverse_registered_name', cleanName);
         } catch {}
-        const user = await registerWithEmail(cleanEmail, password, cleanChannel);
+        const user = await registerWithEmail(cleanEmail, password, cleanName);
         if (user) {
-          setSuccessMsg('Your Peaceverse24 channel has been created!');
+          setSuccessMsg('আপনার Main ID তৈরি হয়েছে! এখন চাইলে Create Channel করতে পারবেন।');
           setTimeout(() => {
             onSuccess?.(user);
             onClose();
@@ -233,7 +246,7 @@ export const FirebaseAuthModal: React.FC<FirebaseAuthModalProps> = ({
                   {tab === 'register' && (
                     <div>
                       <label className="text-[11px] font-bold text-zinc-700 mb-1 block">
-                        Channel Name
+                        Your Name (Main ID)
                       </label>
                       <div className="relative flex items-center">
                         <Tv className="w-4 h-4 text-zinc-400 absolute left-3" />
@@ -242,7 +255,7 @@ export const FirebaseAuthModal: React.FC<FirebaseAuthModalProps> = ({
                           required
                           value={channelName}
                           onChange={(e) => setChannelName(e.target.value)}
-                          placeholder="e.g. Peace Islam Studio"
+                          placeholder="e.g. Shorif Hasan"
                           className="w-full h-11 bg-zinc-50 border border-zinc-200 rounded-xl pl-9 pr-3 text-sm text-zinc-950 focus:outline-none focus:border-[#16A34A] focus:bg-white"
                         />
                       </div>
@@ -323,7 +336,7 @@ export const FirebaseAuthModal: React.FC<FirebaseAuthModalProps> = ({
                           {tab === 'login'
                             ? 'Sign In with Email'
                             : tab === 'register'
-                            ? 'Create Account & Channel'
+                            ? 'Create Main ID Account'
                             : 'Send Reset Link'}
                         </span>
                         <ArrowRight className="w-4 h-4" />

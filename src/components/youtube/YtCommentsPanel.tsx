@@ -1,6 +1,62 @@
 import React, { useState } from 'react';
-import { MessageCircle, Send, ThumbsUp, CornerDownRight, Trash2, Lock } from 'lucide-react';
+import { MessageCircle, Send, ThumbsUp, CornerDownRight, Trash2, Lock, User } from 'lucide-react';
 import { PostComment, UserProfile } from '../../types';
+import { isDefaultGeneratedAvatar } from '../../lib/firebase';
+
+function getAvatarInitial(name?: string, email?: string): string {
+  const cleanName = (name || '').trim();
+  if (
+    cleanName &&
+    cleanName.toLowerCase() !== 'member' &&
+    cleanName.toLowerCase() !== 'user' &&
+    cleanName.toLowerCase() !== 'guest'
+  ) {
+    const ch = cleanName.replace(/[^a-zA-Z0-9\u0980-\u09FF]/g, '').charAt(0);
+    if (ch) return ch.toUpperCase();
+  }
+  const cleanEmail = (email || '').trim();
+  if (cleanEmail) {
+    const ch = cleanEmail.replace(/[^a-zA-Z0-9]/g, '').charAt(0);
+    if (ch) return ch.toUpperCase();
+  }
+  return '';
+}
+
+const CommentAvatar: React.FC<{
+  avatar?: string;
+  name?: string;
+  email?: string;
+  sizeClass?: string;
+}> = ({ avatar, name, email, sizeClass = 'w-8 h-8' }) => {
+  const hasReal = Boolean(avatar && !isDefaultGeneratedAvatar(avatar));
+  const initial = getAvatarInitial(name, email);
+
+  if (hasReal) {
+    return (
+      <img
+        src={avatar}
+        alt={name || 'User'}
+        className={`${sizeClass} rounded-full object-cover shrink-0 bg-zinc-100`}
+      />
+    );
+  }
+  if (initial) {
+    return (
+      <span
+        className={`${sizeClass} rounded-full bg-[#16A34A] text-white text-xs font-extrabold flex items-center justify-center shrink-0`}
+      >
+        {initial}
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`${sizeClass} rounded-full bg-zinc-200 text-zinc-600 flex items-center justify-center shrink-0`}
+    >
+      <User className="w-4 h-4" />
+    </span>
+  );
+};
 
 interface YtCommentsPanelProps {
   comments: PostComment[];
@@ -68,10 +124,11 @@ export const YtCommentsPanel: React.FC<YtCommentsPanelProps> = ({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
-          <img
-            src={userProfile.avatar || '/icon-192.png'}
-            alt={userProfile.name}
-            className="w-8 h-8 rounded-full object-cover shrink-0"
+          <CommentAvatar
+            avatar={userProfile.channelAvatar || userProfile.avatar}
+            name={userProfile.channelName || userProfile.name}
+            email={userProfile.email}
+            sizeClass="w-8 h-8"
           />
           <input
             type="text"
@@ -98,11 +155,7 @@ export const YtCommentsPanel: React.FC<YtCommentsPanelProps> = ({
           comments.map((c) => (
             <div key={c.id} className="space-y-2">
               <div className="flex items-start gap-2.5">
-                <img
-                  src={c.avatar || '/icon-192.png'}
-                  alt={c.author}
-                  className="w-8 h-8 rounded-full object-cover shrink-0 mt-0.5 bg-zinc-100"
-                />
+                <CommentAvatar avatar={c.avatar} name={c.author} sizeClass="w-8 h-8 mt-0.5" />
                 <div className="flex-1 min-w-0">
                   <div className="bg-zinc-50 border border-zinc-200/80 rounded-2xl px-3 py-2">
                     <p className="text-xs font-bold text-zinc-900">

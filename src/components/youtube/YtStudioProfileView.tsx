@@ -48,9 +48,12 @@ import {
   Sliders,
   Check,
   X,
+  Bookmark,
+  User,
 } from 'lucide-react';
 import {
   BackgroundMusicTrack,
+  ChannelTypeId,
   PostItem,
   UserProfile,
   NidVerificationData,
@@ -58,7 +61,11 @@ import {
   PeaceLiveType,
 } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
-import { submitContentReportToFirestore, toggleFollowUser } from '../../lib/firebase';
+import {
+  isDefaultGeneratedAvatar,
+  submitContentReportToFirestore,
+  toggleFollowUser,
+} from '../../lib/firebase';
 import {
   BellNotificationPref,
   ChannelGiftRecord,
@@ -76,6 +83,7 @@ import {
 } from '../../lib/channelExtras';
 import { useLanguage } from '../../context/LanguageContext';
 import { sanitizeInput } from '../../utils/security';
+import { CHANNEL_TYPE_OPTIONS, getChannelTypeOption } from '../../utils/channelTypes';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 import { YtJamendoMusicModal } from './YtJamendoMusicModal';
 
@@ -85,6 +93,7 @@ interface YtStudioProfileViewProps {
   userProfile: UserProfile;
   isAuthenticated?: boolean;
   myPosts: PostItem[];
+  savedPosts?: PostItem[];
   liveRooms?: PeaceLiveRoom[];
   initialTab?: StudioTab;
   blockedCreatorIds: string[];
@@ -124,6 +133,25 @@ const STUDIO_CATEGORY_MAP: Record<string, PostItem['category']> = {
 };
 const STUDIO_CATEGORIES = ['Quran', 'Lectures', 'Nasheed', 'Kids', 'Hadith', 'Bangla'];
 
+function getMailInitialLetter(name?: string, email?: string): string {
+  const cleanName = (name || '').trim();
+  if (
+    cleanName &&
+    cleanName.toLowerCase() !== 'member' &&
+    cleanName.toLowerCase() !== 'user' &&
+    cleanName.toLowerCase() !== 'guest'
+  ) {
+    const ch = cleanName.replace(/[^a-zA-Z0-9\u0980-\u09FF]/g, '').charAt(0);
+    if (ch) return ch.toUpperCase();
+  }
+  const cleanEmail = (email || '').trim();
+  if (cleanEmail) {
+    const ch = cleanEmail.replace(/[^a-zA-Z0-9]/g, '').charAt(0);
+    if (ch) return ch.toUpperCase();
+  }
+  return '';
+}
+
 function formatStudioSeconds(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   const m = Math.floor(s / 60);
@@ -153,6 +181,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   userProfile,
   isAuthenticated = false,
   myPosts,
+  savedPosts = [],
   initialTab = 'videos',
   blockedCreatorIds,
   followsTick = 0,
@@ -184,10 +213,10 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
   const [showStudioAnalytics, setShowStudioAnalytics] = useState(false);
   const isVerified = userProfile.nidVerification?.status === 'verified';
-  const hasChannel = isAuthenticated && Boolean(userProfile.isCreator);
+  const hasChannel = Boolean(userProfile.isCreator);
 
   const [channelViewOpen, setChannelViewOpen] = useState<boolean>(
-    () => Boolean(isAuthenticated && userProfile.isCreator && initialTab !== 'settings' && initialTab !== 'nid')
+    () => Boolean(userProfile.isCreator && initialTab !== 'settings' && initialTab !== 'nid')
   );
   const [channelSectionTab, setChannelSectionTab] = useState<
     'videos' | 'shorts' | 'lives' | 'uploads' | 'subscribers' | 'gifts' | 'settings'
@@ -222,7 +251,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [showDeleteChannelConfirm, setShowDeleteChannelConfirm] = useState(false);
   const [deletingChannel, setDeletingChannel] = useState(false);
 
-  // Edit Channel state (YouTube-style: Mail ID separate from Creator Channel)
+  // Edit Channel state (YouTube-style: Main ID separate from Creator Channel)
   const buildSlugHandle = (raw?: string, fallbackName?: string) => {
     const base = (raw || fallbackName || 'channel')
       .toLowerCase()
@@ -238,6 +267,13 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     resolvedChannelName
   );
   const [isEditingChannel, setIsEditingChannel] = useState(false);
+  const [channelType, setChannelType] = useState<ChannelTypeId>(
+    userProfile.channelType || 'creator'
+  );
+  const [channelCategory, setChannelCategory] = useState(
+    userProfile.channelCategory ||
+      getChannelTypeOption(userProfile.channelType).categories[0]
+  );
   const [channelName, setChannelName] = useState(resolvedChannelName);
   const [channelPhone, setChannelPhone] = useState(userProfile.phone || '');
   const [channelHandle, setChannelHandle] = useState(resolvedChannelHandle);
@@ -367,6 +403,11 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       userProfile.channelHandle || userProfile.username,
       nextName
     );
+    setChannelType(userProfile.channelType || 'creator');
+    setChannelCategory(
+      userProfile.channelCategory ||
+        getChannelTypeOption(userProfile.channelType).categories[0]
+    );
     setChannelName(nextName);
     setChannelPhone(userProfile.phone || '');
     setChannelHandle(nextHandle);
@@ -376,6 +417,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     setChannelCommentsEnabled(userProfile.channelCommentsEnabled !== false);
     setDefaultVideoPrivacy(userProfile.defaultVideoPrivacy || 'public');
   }, [
+    userProfile.channelType,
+    userProfile.channelCategory,
     userProfile.channelName,
     userProfile.name,
     userProfile.phone,
@@ -391,10 +434,6 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 
   const handleSaveChannel = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAuthenticated) {
-      onOpenAuth?.();
-      return;
-    }
     const cleanName = channelName.trim();
     if (cleanName.length < 2) {
       setChannelMsg({ type: 'err', text: 'Channel name must be at least 2 characters.' });
@@ -420,6 +459,11 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       const cleanHandle = buildSlugHandle(channelHandle, cleanName);
       const updatedProfile: UserProfile = {
         ...userProfile,
+        channelType,
+        channelCategory:
+          channelCategory || getChannelTypeOption(channelType).categories[0],
+        profileCategory:
+          channelCategory || getChannelTypeOption(channelType).categories[0],
         channelName: cleanName,
         channelHandle: cleanHandle,
         channelAvatar: nextAvatar,
@@ -532,8 +576,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     }
 
     const dur = await readStudioVideoDuration(file);
-    if (uploadKind === 'short' && dur > 0 && dur < 15) {
-      setStudioUploadErr(`Peace Shorts must be 15s - 3m (detected ${Math.round(dur)}s).`);
+    if (uploadKind === 'short' && dur > 0 && dur < 1) {
+      setStudioUploadErr(`Peace Shorts must be 1s - 3m (detected ${Math.round(dur)}s).`);
       return;
     }
     if (uploadKind === 'short' && dur > 180) {
@@ -586,8 +630,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     setStudioUploadOk(null);
 
     if (!hasChannel) {
-      if (!isAuthenticated) onOpenAuth?.();
-      else onOpenCreateChannel?.();
+      onOpenCreateChannel?.();
       return;
     }
     if (!studioVideoFile) {
@@ -793,6 +836,45 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
+          <label className="block text-xs font-bold text-zinc-700 mb-1">
+            Channel Type (চ্যানেলের ধরন)
+          </label>
+          <select
+            value={channelType}
+            onChange={(e) => {
+              const nextType = e.target.value as ChannelTypeId;
+              setChannelType(nextType);
+              setChannelCategory(getChannelTypeOption(nextType).categories[0]);
+            }}
+            className="w-full h-10 px-3 rounded-xl bg-white border border-zinc-200 text-sm font-semibold focus:outline-none focus:border-[#16A34A] cursor-pointer"
+          >
+            {CHANNEL_TYPE_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.titleEn} ({opt.titleBn})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-bold text-zinc-700 mb-1">
+            Channel Category (ক্যাটাগরি)
+          </label>
+          <select
+            value={channelCategory}
+            onChange={(e) => setChannelCategory(e.target.value)}
+            className="w-full h-10 px-3 rounded-xl bg-white border border-zinc-200 text-sm font-semibold focus:outline-none focus:border-[#16A34A] cursor-pointer"
+          >
+            {getChannelTypeOption(channelType).categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
           <label className="block text-xs font-bold text-zinc-700 mb-1">Channel Name</label>
           <input
             type="text"
@@ -835,7 +917,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
         <div>
           <label className="block text-xs font-bold text-zinc-700 mb-1">
-            Linked Mail ID (Google Login)
+            Linked Main ID (Google Login)
           </label>
           <input
             type="email"
@@ -1054,7 +1136,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     return (
       <div className="max-w-4xl mx-auto pb-24 px-3 sm:px-5 pt-4 space-y-4">
         <div className="bg-white border border-zinc-200 rounded-3xl overflow-hidden shadow-xs">
-          {/* Top Bar: Mail ID Switcher + Creator Studio + Upload */}
+          {/* Top Bar: Main ID Switcher + Creator Studio + Upload */}
           <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between gap-2 flex-wrap">
             <button
               type="button"
@@ -1065,7 +1147,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               className="h-9 px-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 text-zinc-800 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Mail ID / Studio</span>
+              <span>Main ID / Studio</span>
             </button>
             <span className="text-xs font-extrabold text-[#16A34A] uppercase tracking-wider">
               My Channel
@@ -1191,8 +1273,20 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                       18+
                     </span>
                   )}
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                      getChannelTypeOption(userProfile.channelType).accentBg
+                    } ${getChannelTypeOption(userProfile.channelType).accentText} ${
+                      getChannelTypeOption(userProfile.channelType).accentBorder
+                    }`}
+                  >
+                    {getChannelTypeOption(userProfile.channelType).titleEn}
+                  </span>
                 </div>
-                <p className="text-xs font-bold text-zinc-600 mt-0.5">@{resolvedHandle}</p>
+                <p className="text-xs font-bold text-zinc-600 mt-0.5">
+                  @{resolvedHandle}
+                  {userProfile.channelCategory ? ` · ${userProfile.channelCategory}` : ''}
+                </p>
                 <p className="text-xs text-zinc-600 mt-1 font-semibold">
                   {subscribersCount.toLocaleString()} Subscribers · {totalChannelLikes.toLocaleString()} Likes · {totalViews.toLocaleString()} Views
                 </p>
@@ -1930,7 +2024,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                   <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 space-y-2.5">
                     <h3 className="text-sm font-extrabold text-[#DC2626]">Delete Channel</h3>
                     <p className="text-xs text-zinc-700">
-                      চ্যানেল ডিলিট করলে আপনার চ্যানেল প্রোফাইল মুছে যাবে (আপনার Mail ID ঠিক থাকবে)।
+                      চ্যানেল ডিলিট করলে আপনার চ্যানেল প্রোফাইল মুছে যাবে (আপনার Main ID ঠিক থাকবে)।
                     </p>
                     {!showDeleteChannelConfirm ? (
                       <button
@@ -1981,42 +2075,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 
   return (
     <div className="max-w-4xl mx-auto pb-24 px-3 sm:px-5 pt-4 space-y-5">
-      {/* Guest Sign-in Banner */}
-      {!isAuthenticated && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-extrabold text-zinc-950">
-              Continue with Google (Gmail) to Open Your Mail ID
-            </p>
-            <p className="text-xs text-zinc-600 mt-0.5">
-              ফোনের জিমেইল দিয়ে অটোমেটিক মেইল আইডি চালু হবে — তারপর নিজের মতো নাম, ফোন নাম্বার ও পাসওয়ার্ড দিয়ে চ্যানেল খুলতে পারবেন।
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            {onContinueWithGoogle && (
-              <button
-                type="button"
-                onClick={onContinueWithGoogle}
-                className="h-10 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <span>Continue with Google (Gmail)</span>
-              </button>
-            )}
-            {onOpenAuth && (
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="h-10 px-4 rounded-full bg-white border border-zinc-300 hover:bg-zinc-50 text-zinc-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Optional Email</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* YouTube-Style "You / Mail ID" Account Hub */}
+      {/* YouTube-Style "You / Main ID" Account Hub */}
       <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -2034,25 +2093,58 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                 ? 'Accounts · Guest'
                 : userProfile.email
                 ? userProfile.email
-                : 'Mail ID Active'}
+                : 'Main ID Active'}
             </span>
           </span>
         </div>
 
-        {/* Account Identity Row */}
+        {/* Account Identity Row: Main ID Logo (Letter 'S', 'M', etc.) vs Channel Photo */}
         <div className="flex items-center gap-3.5 min-w-0">
-          <img
-            src={hasChannel ? resolvedChannelAvatar : userProfile.avatar}
-            alt={hasChannel ? resolvedChannelName : userProfile.name}
-            className="w-16 h-16 rounded-full object-cover border-2 border-[#16A34A] shrink-0"
-          />
+          {hasChannel ? (
+            !isDefaultGeneratedAvatar(resolvedChannelAvatar) ? (
+              <img
+                src={resolvedChannelAvatar}
+                alt={resolvedChannelName}
+                className="w-16 h-16 rounded-full object-cover border-2 border-[#16A34A] shrink-0"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-full bg-[#16A34A] text-white text-2xl font-extrabold flex items-center justify-center border-2 border-emerald-200 shrink-0">
+                {getMailInitialLetter(resolvedChannelName, userProfile.email) || 'C'}
+              </div>
+            )
+          ) : !isDefaultGeneratedAvatar(userProfile.avatar) ? (
+            <img
+              src={userProfile.avatar}
+              alt={userProfile.name}
+              className="w-16 h-16 rounded-full object-cover border-2 border-[#16A34A] shrink-0"
+            />
+          ) : isAuthenticated ? (
+            <div className="w-16 h-16 rounded-full bg-[#16A34A] text-white text-2xl font-extrabold flex items-center justify-center border-2 border-emerald-200 shrink-0">
+              {getMailInitialLetter(userProfile.name, userProfile.email) || 'M'}
+            </div>
+          ) : (
+            <div className="w-16 h-16 rounded-full bg-zinc-100 text-zinc-600 flex items-center justify-center border-2 border-zinc-200 shrink-0">
+              <User className="w-8 h-8" />
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-extrabold text-zinc-950 truncate">
-                {hasChannel ? resolvedChannelName : userProfile.name}
+                {hasChannel ? resolvedChannelName : isAuthenticated ? userProfile.name : 'Peaceverse24 Account'}
               </h1>
               {hasChannel && (
                 <span className="text-xs font-bold text-zinc-500">@{resolvedHandle}</span>
+              )}
+              {hasChannel && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                    getChannelTypeOption(userProfile.channelType).accentBg
+                  } ${getChannelTypeOption(userProfile.channelType).accentText} ${
+                    getChannelTypeOption(userProfile.channelType).accentBorder
+                  }`}
+                >
+                  {getChannelTypeOption(userProfile.channelType).titleEn}
+                </span>
               )}
               {isVerified && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16A34A]">
@@ -2066,22 +2158,22 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               <Mail className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
               <span className="truncate font-semibold">
                 {userProfile.email
-                  ? `Mail ID: ${userProfile.email}`
+                  ? `Main ID: ${userProfile.email}`
                   : isAuthenticated
-                  ? 'Mail ID linked'
-                  : 'Guest mode (Not signed in)'}
+                  ? 'Main ID active'
+                  : 'Main ID · Create Channel to get started'}
               </span>
             </div>
 
-            {!hasChannel && isAuthenticated && (
+            {!hasChannel && (
               <p className="text-xs text-zinc-500 mt-1">
-                জিমেইল দিয়ে মেইল আইডি খোলা আছে · নিজের নাম, ফোন নাম্বার ও পাসওয়ার্ড দিয়ে চ্যানেল খুলতে Create channel চাপুন
+                চ্যানেল এখনো খোলা হয়নি — নিচে Create Channel চাপুন
               </p>
             )}
           </div>
         </div>
 
-        {/* YouTube-Style Two Equal Buttons: [View channel / Create channel] + [Coins & Wallet] */}
+        {/* YouTube-Style Two Equal Buttons: [View channel / Create Channel] + [Coins & Wallet] */}
         <div className="grid grid-cols-2 gap-2.5">
           {hasChannel ? (
             <button
@@ -2092,29 +2184,17 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               <Tv className="w-4 h-4" />
               <span>View channel</span>
             </button>
-          ) : isAuthenticated ? (
+          ) : (
             <button
               type="button"
               onClick={() => {
                 if (onOpenCreateChannel) onOpenCreateChannel();
                 else setIsEditingChannel(true);
               }}
-              className="h-11 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              className="h-11 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
             >
               <Tv className="w-4 h-4" />
-              <span>Create channel</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                if (onContinueWithGoogle) onContinueWithGoogle();
-                else onOpenAuth?.();
-              }}
-              className="h-11 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Sign in (Gmail)</span>
+              <span>Create Channel</span>
             </button>
           )}
 
@@ -2148,35 +2228,37 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         {/* Inline Edit Channel Form */}
         {isEditingChannel && renderEditChannelForm()}
 
-        {/* Studio Quick Metrics */}
-        <div className="grid grid-cols-3 gap-2.5 pt-1">
-          <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200">
-            <p className="text-[11px] font-bold text-zinc-500">My Videos</p>
-            <p className="text-base font-extrabold text-zinc-950 mt-0.5">{myPosts.length}</p>
+        {/* Studio Quick Metrics: ONLY shown AFTER user creates a Channel */}
+        {hasChannel && (
+          <div className="grid grid-cols-3 gap-2.5 pt-1">
+            <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200">
+              <p className="text-[11px] font-bold text-zinc-500">My Videos</p>
+              <p className="text-base font-extrabold text-zinc-950 mt-0.5">{myPosts.length}</p>
+            </div>
+            <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200">
+              <p className="text-[11px] font-bold text-zinc-500">My Coins</p>
+              <p className="text-base font-extrabold text-[#DC2626] mt-0.5">
+                {(userProfile.goldenCoins ?? 0).toLocaleString()}
+              </p>
+            </div>
+            <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+              <p className="text-[11px] font-bold text-[#16A34A]">My Beans (60%)</p>
+              <p className="text-base font-extrabold text-zinc-950 mt-0.5">
+                {(userProfile.beansBalance ?? userProfile.earnedCoins ?? 0).toLocaleString()}
+              </p>
+            </div>
           </div>
-          <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200">
-            <p className="text-[11px] font-bold text-zinc-500">My Coins</p>
-            <p className="text-base font-extrabold text-[#DC2626] mt-0.5">
-              {(userProfile.goldenCoins ?? 0).toLocaleString()}
-            </p>
-          </div>
-          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
-            <p className="text-[11px] font-bold text-[#16A34A]">My Beans (60%)</p>
-            <p className="text-base font-extrabold text-zinc-950 mt-0.5">
-              {(userProfile.beansBalance ?? userProfile.earnedCoins ?? 0).toLocaleString()}
-            </p>
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Top Profile Tabs: Creator Studio (Full YouTube Studio Hub) | Report & Block | Settings */}
+      {/* Top Profile Tabs: If no channel yet -> Viewer Tabs (Subscriptions & Saved | Report & Block | Settings). After channel created -> Creator Studio | Report & Block | Settings */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         {(
           [
             {
               id: 'videos' as StudioTab,
-              label: 'Creator Studio',
-              icon: LayoutDashboard,
+              label: hasChannel ? 'Creator Studio' : 'Subscriptions & Saved',
+              icon: hasChannel ? LayoutDashboard : Bookmark,
               isActive:
                 activeTab === 'videos' ||
                 activeTab === 'upload' ||
@@ -2224,8 +2306,161 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         })}
       </div>
 
-      {/* ALL YOUTUBE STUDIO OPTIONS GRID (Shown whenever Creator Studio is selected) */}
-      {activeTab !== 'safety' && activeTab !== 'settings' && (
+      {/* WHEN NO CHANNEL YET: Show Viewer-only Main ID sections (Create Channel prompt, Subscriptions, Watch Later) */}
+      {!hasChannel && activeTab !== 'safety' && activeTab !== 'settings' && (
+        <div className="space-y-4">
+          {/* Create Channel Prompt Card */}
+          <div className="bg-white border border-emerald-200 rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Tv className="w-5 h-5 text-[#16A34A]" />
+                <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
+                  চ্যানেল তৈরি করুন (Create Your Channel)
+                </h2>
+              </div>
+              <p className="text-xs text-zinc-600">
+                চ্যানেল খুললেই ভিডিও আপলোড, শর্টস, ৫ ধরনের লাইভ, অ্যানালিটিক্স ও চ্যানেল স্টুডিওর সব অপশন চালু হবে।
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenCreateChannel) {
+                  onOpenCreateChannel();
+                } else {
+                  setIsEditingChannel(true);
+                }
+              }}
+              className="h-10 px-5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Tv className="w-4 h-4" />
+              <span>Create Channel</span>
+            </button>
+          </div>
+
+          {/* My Subscriptions (Viewer Mode) */}
+          <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-zinc-950 flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#16A34A]" />
+                <span>My Subscriptions ({mySubscriptions.length})</span>
+              </h3>
+            </div>
+            {mySubscriptions.length === 0 ? (
+              <p className="text-xs text-zinc-500">
+                আপনি এখনো কোনো চ্যানেল সাবস্ক্রাইব করেননি। হোম ফিড থেকে পছন্দের চ্যানেল সাবস্ক্রাইব করুন।
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {mySubscriptions.map((ch) => {
+                  const bell = getChannelBellPref(ch.id);
+                  return (
+                    <div
+                      key={ch.id}
+                      className="p-2.5 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={ch.avatar || '/icon-192.png'}
+                          alt={ch.name}
+                          className="w-9 h-9 rounded-full object-cover shrink-0"
+                        />
+                        <span className="text-xs font-extrabold text-zinc-900 truncate">
+                          {ch.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <select
+                          aria-label={`Notification preference for ${ch.name}`}
+                          value={bell}
+                          onChange={(e) => {
+                            setChannelBellPref(ch.id, e.target.value as BellNotificationPref);
+                            setMySubscriptions((prev) =>
+                              prev.map((item) =>
+                                item.id === ch.id
+                                  ? { ...item, bell: e.target.value as BellNotificationPref }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="h-8 px-2 rounded-lg bg-white border border-zinc-200 text-[11px] font-bold text-zinc-800 cursor-pointer"
+                        >
+                          <option value="all">Bell: All</option>
+                          <option value="personalized">Bell: Personalized</option>
+                          <option value="none">Bell: None</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            recordLocalSubscriptionMeta(false, ch.id, ch.name, ch.avatar);
+                            if (isAuthenticated && userProfile.id) {
+                              void toggleFollowUser(
+                                userProfile.id,
+                                userProfile.name,
+                                userProfile.avatar,
+                                ch.id,
+                                ch.name,
+                                ch.avatar
+                              );
+                            }
+                            setMySubscriptions((prev) => prev.filter((x) => x.id !== ch.id));
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-zinc-200 hover:bg-red-100 text-zinc-800 hover:text-[#DC2626] text-[11px] font-bold cursor-pointer"
+                        >
+                          Unsubscribe
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Watch Later / Saved Videos (Viewer Mode) */}
+          <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xs">
+            <h3 className="text-sm font-extrabold text-zinc-950 flex items-center gap-2">
+              <Bookmark className="w-4 h-4 text-[#DC2626]" />
+              <span>Watch Later / Saved ({savedPosts.length})</span>
+            </h3>
+            {savedPosts.length === 0 ? (
+              <p className="text-xs text-zinc-500">
+                কোনো ভিডিও Watch Later-এ সেভ করলে এখানে দেখা যাবে।
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {savedPosts.map((post) => (
+                  <button
+                    key={post.id}
+                    type="button"
+                    onClick={() => onWatchVideo(post)}
+                    className="p-2.5 rounded-2xl bg-zinc-50 border border-zinc-200 hover:border-[#16A34A] flex items-center gap-3 text-left cursor-pointer"
+                  >
+                    <div className="w-24 aspect-video rounded-xl bg-zinc-900 overflow-hidden shrink-0 flex items-center justify-center">
+                      {post.thumbnailUrl ? (
+                        <img src={post.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <Play className="w-4 h-4 text-white fill-white" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-extrabold text-zinc-950 line-clamp-2">
+                        {post.contentBangla}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
+                        {post.author.name}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ALL YOUTUBE STUDIO OPTIONS GRID (Shown ONLY AFTER Channel is created) */}
+      {hasChannel && activeTab !== 'safety' && activeTab !== 'settings' && (
         <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xs">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
@@ -2237,22 +2472,10 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                   Peaceverse24 Creator Studio
                 </h2>
                 <p className="text-[11px] text-zinc-500">
-                  All YouTube Studio tools in one place · Upload, Content, Analytics, Earn &amp; Live
+                  All Peaceverse24 Studio tools in one place · Upload, Content, Analytics, Earn &amp; Live
                 </p>
               </div>
             </div>
-            {!hasChannel && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isAuthenticated) onOpenAuth?.();
-                  else onOpenCreateChannel?.();
-                }}
-                className="h-9 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
-              >
-                {isAuthenticated ? 'Create Channel' : 'Sign In with Gmail'}
-              </button>
-            )}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -2422,8 +2645,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
       )}
 
-      {/* TAB 0: Creator Studio > Upload / Create Video (with Right Sidebar Stock Library) */}
-      {activeTab === 'upload' && (
+      {/* TAB 0: Creator Studio > Upload / Create Video (ONLY when hasChannel) */}
+      {hasChannel && activeTab === 'upload' && (
           <div className="flex flex-col lg:flex-row gap-4 items-start">
             <form
               onSubmit={handleStudioPublish}
@@ -2821,8 +3044,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           </div>
       )}
 
-      {/* TAB 1: My Videos & Analytics */}
-      {activeTab === 'videos' && (
+      {/* TAB 1: My Videos & Analytics (ONLY when hasChannel) */}
+      {hasChannel && activeTab === 'videos' && (
         <div className="space-y-4">
           {showStudioAnalytics && (
             <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-3">
@@ -2943,8 +3166,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
       )}
 
-      {/* TAB 2: Coins & Beans */}
-      {activeTab === 'wallet' && (
+      {/* TAB 2: Coins & Beans (ONLY when hasChannel) */}
+      {hasChannel && activeTab === 'wallet' && (
         <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -2983,8 +3206,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
       )}
 
-      {/* TAB 3: NID Verification 18+ for Live */}
-      {activeTab === 'nid' && (
+      {/* TAB 3: NID Verification 18+ for Live (ONLY when hasChannel) */}
+      {hasChannel && activeTab === 'nid' && (
         <form
           onSubmit={handleSubmitNid}
           className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4"
@@ -3247,14 +3470,17 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               <span>Sign Out</span>
             </button>
           ) : (
-            onOpenAuth && (
+            !hasChannel && (
               <button
                 type="button"
-                onClick={onOpenAuth}
-                className="w-full h-10 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                onClick={() => {
+                  if (onOpenCreateChannel) onOpenCreateChannel();
+                  else setIsEditingChannel(true);
+                }}
+                className="w-full h-10 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                <LogIn className="w-4 h-4" />
-                <span>Sign In / Create Channel</span>
+                <Tv className="w-4 h-4" />
+                <span>Create Channel</span>
               </button>
             )
           )}

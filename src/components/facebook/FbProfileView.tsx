@@ -576,7 +576,7 @@ export const FbProfileView: React.FC<FbProfileViewProps> = ({
             )}
           </div>
 
-          {/* Profile / Mail ID Category Badge */}
+          {/* Profile / Main ID Category Badge */}
           <div className="flex items-center justify-center pt-0.5">
             <button
               type="button"
@@ -845,7 +845,7 @@ export const FbProfileView: React.FC<FbProfileViewProps> = ({
           </div>
 
           <div className="space-y-3 pt-1">
-            {/* 0. Profile / Mail ID Category */}
+            {/* 0. Profile / Main ID Category */}
             <div className="flex items-center gap-3 text-[15px] text-[#65676B]">
               <Briefcase className="w-5 h-5 text-[#65676B] shrink-0" />
               <span>

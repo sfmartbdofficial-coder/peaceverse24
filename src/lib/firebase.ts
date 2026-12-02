@@ -2034,6 +2034,8 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
         messengerLink: sanitizeInput(profile.messengerLink || ''),
         contactPrivacy: profile.contactPrivacy || 'public',
         isCreator: Boolean(profile.isCreator),
+        ...(profile.channelType ? { channelType: profile.channelType } : {}),
+        ...(profile.channelCategory ? { channelCategory: sanitizeInput(profile.channelCategory, 60) } : {}),
         ...(profile.channelName ? { channelName: sanitizeInput(profile.channelName, 80) } : {}),
         ...(profile.channelHandle ? { channelHandle: sanitizeInput(profile.channelHandle, 40) } : {}),
         ...(profile.channelAvatar ? { channelAvatar: profile.channelAvatar } : {}),
@@ -2165,6 +2167,15 @@ export async function fetchUserProfileFromFirestore(
       friendsCount: typeof data.friendsCount === 'number' ? data.friendsCount : 0,
       hobbies: Array.isArray(data.hobbies) ? data.hobbies : undefined,
       isCreator: data.isCreator === true,
+      channelType:
+        data.channelType === 'business' ||
+        data.channelType === 'creator' ||
+        data.channelType === 'personal' ||
+        data.channelType === 'community' ||
+        data.channelType === 'media'
+          ? data.channelType
+          : undefined,
+      channelCategory: data.channelCategory ? String(data.channelCategory) : undefined,
       channelName: data.channelName ? String(data.channelName) : undefined,
       channelHandle: data.channelHandle ? String(data.channelHandle) : undefined,
       channelAvatar: data.channelAvatar ? String(data.channelAvatar) : undefined,
