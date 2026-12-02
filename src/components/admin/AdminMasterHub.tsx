@@ -1128,7 +1128,8 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
               <span className="text-xs font-extrabold text-sky-400">Verified in &lt;head&gt;</span>
             </div>
             <p className="text-[11px] text-slate-300">
-              {m.monetag?.zoneConfigured ? 'Zone ID Configured · Active' : 'Enter Monetag Zone ID below for MultiTag/In-Page ads'}
+              Active Zones: Vignette (12406078) · In-Page Push (12406230)
+              {m.monetag?.zoneConfigured ? ' · Extra Zone Linked' : ''}
             </p>
           </div>
         );
