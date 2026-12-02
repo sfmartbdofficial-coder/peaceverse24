@@ -63,12 +63,12 @@ export async function tryAutoGoogleOneTapSignIn(): Promise<void> {
   } catch {}
 
   const now = Date.now();
-  if (now - lastPromptAt < 15000) return;
-  lastPromptAt = now;
+  if (now - lastPromptAt < 12000) return;
 
   const clientId = await resolveGoogleClientId();
   if (!clientId) return;
 
+  lastPromptAt = now;
   const loaded = await loadGoogleIdentityScript();
   const gsi = (window as any).google?.accounts?.id;
   if (!loaded || !gsi) return;

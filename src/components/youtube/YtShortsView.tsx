@@ -23,6 +23,7 @@ import {
   isBunnyEmbedUrl,
 } from '../../lib/mediaStorage';
 import { isTargetFollowedLocally } from '../../lib/firebase';
+import { YtCommentsPanel } from './YtCommentsPanel';
 
 interface YtShortsViewProps {
   posts: PostItem[];
@@ -37,6 +38,9 @@ interface YtShortsViewProps {
   onToggleSave: (postId: string) => void;
   onShare: (post: PostItem) => void;
   onAddComment: (postId: string, text: string) => void;
+  onReplyComment?: (postId: string, parentCommentId: string, text: string) => void;
+  onLikeComment?: (postId: string, commentId: string) => void;
+  onDeleteComment?: (postId: string, commentId: string) => void;
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
 }
@@ -508,6 +512,9 @@ export const YtShortsView: React.FC<YtShortsViewProps> = ({
   onToggleSave,
   onShare,
   onAddComment,
+  onReplyComment,
+  onLikeComment,
+  onDeleteComment,
   onOpenGift,
   onOpenReportBlock,
 }) => {
@@ -551,7 +558,6 @@ export const YtShortsView: React.FC<YtShortsViewProps> = ({
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [commentDrawerPost, setCommentDrawerPost] = useState<PostItem | null>(null);
-  const [commentInput, setCommentInput] = useState('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -749,57 +755,32 @@ export const YtShortsView: React.FC<YtShortsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {(activeDrawerPost.comments || []).length === 0 ? (
-                <p className="text-xs text-zinc-500 text-center py-8">
-                  Be the first to share a peaceful comment.
-                </p>
-              ) : (
-                (activeDrawerPost.comments || []).map((c) => (
-                  <div key={c.id} className="flex items-start gap-2.5">
-                    <img
-                      src={c.avatar || '/icon-192.png'}
-                      alt={c.author}
-                      className="w-8 h-8 rounded-full object-cover bg-zinc-100 shrink-0"
-                    />
-                    <div className="bg-zinc-100 rounded-2xl px-3 py-2 flex-1">
-                      <p className="text-xs font-bold text-zinc-950">{c.author}</p>
-                      <p className="text-xs text-zinc-800 mt-0.5">{c.text}</p>
-                    </div>
-                  </div>
-                ))
-              )}
+            <div className="flex-1 overflow-y-auto p-4">
+              <YtCommentsPanel
+                compact
+                comments={activeDrawerPost.comments || []}
+                userProfile={userProfile}
+                isContentOwner={Boolean(
+                  userProfile.id && activeDrawerPost.authorId === userProfile.id
+                )}
+                onAddComment={(text) => onAddComment(activeDrawerPost.id, text)}
+                onReplyComment={
+                  onReplyComment
+                    ? (parentId, text) => onReplyComment(activeDrawerPost.id, parentId, text)
+                    : undefined
+                }
+                onLikeComment={
+                  onLikeComment
+                    ? (commentId) => onLikeComment(activeDrawerPost.id, commentId)
+                    : undefined
+                }
+                onDeleteComment={
+                  onDeleteComment
+                    ? (commentId) => onDeleteComment(activeDrawerPost.id, commentId)
+                    : undefined
+                }
+              />
             </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!commentInput.trim()) return;
-                onAddComment(activeDrawerPost.id, commentInput.trim());
-                setCommentInput('');
-              }}
-              className="p-3 border-t border-zinc-200 flex items-center gap-2 bg-white"
-            >
-              <img
-                src={userProfile.avatar || '/icon-192.png'}
-                alt=""
-                className="w-8 h-8 rounded-full object-cover shrink-0"
-              />
-              <input
-                type="text"
-                value={commentInput}
-                onChange={(e) => setCommentInput(e.target.value)}
-                placeholder="Write a peaceful comment..."
-                className="flex-1 h-10 px-3.5 rounded-full bg-zinc-100 text-xs text-zinc-950 focus:outline-none"
-              />
-              <button
-                type="submit"
-                aria-label="Send comment"
-                className="w-10 h-10 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
           </div>
         </div>
       )}

@@ -9,7 +9,10 @@ import {
   Crown,
   Flag,
   Gift,
+  Globe,
   Heart,
+  Link2,
+  Lock,
   LogOut,
   Mic,
   MicOff,
@@ -20,6 +23,9 @@ import {
   ShieldCheck,
   Sparkles,
   Swords,
+  Trash2,
+  Tv,
+  Upload,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -36,6 +42,7 @@ import {
   PeaceLiveChatMessage,
   PeaceLiveRoom,
   PeaceLiveSeat,
+  PeaceLiveType,
   UserProfile,
 } from '../../types';
 import { PeaceGift, calculateGiftSplit } from '../../data/peaceGifts';
@@ -51,6 +58,11 @@ import {
   togglePeaceLivePkBattle,
   updatePeaceLiveSeat,
 } from '../../lib/firebase';
+import {
+  recordGiftHistoryEntry,
+  recordLiveHistoryFromRoom,
+  updateLiveHistorySoloState,
+} from '../../lib/channelExtras';
 import {
   attachAllRemoteAudioTracks,
   createAndConnectLiveKitRoom,
@@ -68,11 +80,15 @@ import { YtGiftModal } from './YtGiftModal';
 
 interface YtPeaceLiveViewProps {
   userProfile: UserProfile;
+  hasChannel?: boolean;
   blockedCreatorIds: string[];
   followsTick?: number;
   resetToListTick?: number;
-  requestedFormat?: 'solo' | 'group' | null;
+  requestedFormat?: PeaceLiveType | null;
   launchModalTick?: number;
+  requestedRoomId?: string | null;
+  requestedRoomTick?: number;
+  onRequireCreateChannel?: () => void;
   onDeductCoinsAndAwardBeans: (
     coins: number,
     isHostRecipient: boolean
@@ -82,6 +98,8 @@ interface YtPeaceLiveViewProps {
   onRequestNidVerification?: () => void;
   onOpenReportBlockRoom: (room: PeaceLiveRoom) => void;
   onToggleFollowHost?: (hostId: string, hostName: string, hostAvatar: string) => void;
+  onShareRoom?: (room: PeaceLiveRoom) => void;
+  onUploadSoloAsVideo?: (room: PeaceLiveRoom) => void;
 }
 
 interface FloatingHeart {
@@ -215,30 +233,43 @@ const SeatMediaVideo: React.FC<{
 
 export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
   userProfile,
+  hasChannel = false,
   blockedCreatorIds,
   followsTick,
   resetToListTick = 0,
   requestedFormat = null,
   launchModalTick = 0,
+  requestedRoomId = null,
+  requestedRoomTick = 0,
+  onRequireCreateChannel,
   onDeductCoinsAndAwardBeans,
   onOpenWallet,
   onOpenHostWallet,
   onOpenReportBlockRoom,
   onToggleFollowHost,
+  onShareRoom,
+  onUploadSoloAsVideo,
 }) => {
   const [liveRooms, setLiveRooms] = useState<PeaceLiveRoom[]>([]);
+  const [privateSoloRoom, setPrivateSoloRoom] = useState<PeaceLiveRoom | null>(null);
+  const [endedSoloPromptRoom, setEndedSoloPromptRoom] = useState<PeaceLiveRoom | null>(null);
+  const [showChannelRequiredModal, setShowChannelRequiredModal] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'room'>('list');
   const [listCategory, setListCategory] = useState<string>('All');
   const [activeRoomId, setActiveRoomId] = useState<string>(
     SHOWCASE_LIVE_ROOMS[0]?.id || 'live-room-qari-ahmad'
   );
 
-  // Go Live setup modal (supports both Solo Live and 6-Seat Group Live)
+  // Go Live setup modal (supports all 5 Live Options: Solo, Public, Private, Group, Battle)
   const [showGoLiveModal, setShowGoLiveModal] = useState(false);
-  const [newRoomFormat, setNewRoomFormat] = useState<'solo' | 'group'>('solo');
+  const [newRoomLiveType, setNewRoomLiveType] = useState<PeaceLiveType>('public');
   const [newRoomTitle, setNewRoomTitle] = useState('');
   const [newRoomCategory, setNewRoomCategory] = useState('Quran & Recitation');
   const [newRoomMode, setNewRoomMode] = useState<'video' | 'audio'>('video');
+  const [newBattleOpponent, setNewBattleOpponent] = useState('Ustad Tariq');
+  const [newGroupInviteInput, setNewGroupInviteInput] = useState('');
+  const [groupInviteInput, setGroupInviteInput] = useState('');
+  const [showGroupInviteBox, setShowGroupInviteBox] = useState(false);
   const [launchingRoom, setLaunchingRoom] = useState(false);
 
   // Live Chat & Likes
@@ -346,14 +377,26 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
     }
   }, [resetToListTick]);
 
-  // Direct launch from + Create modal (Single Live or 6-Seat Group Live)
+  // Direct launch from + Upload modal or My Channel
   useEffect(() => {
     if (launchModalTick > 0 && requestedFormat) {
       setViewMode('list');
-      setNewRoomFormat(requestedFormat);
+      if (!hasChannel) {
+        setShowChannelRequiredModal(true);
+        return;
+      }
+      setNewRoomLiveType(requestedFormat);
       setShowGoLiveModal(true);
     }
-  }, [launchModalTick, requestedFormat]);
+  }, [launchModalTick, requestedFormat, hasChannel]);
+
+  // Direct jump to a Live Room from Home Feed card
+  useEffect(() => {
+    if (requestedRoomTick > 0 && requestedRoomId) {
+      setActiveRoomId(requestedRoomId);
+      setViewMode('room');
+    }
+  }, [requestedRoomTick, requestedRoomId]);
 
   // Subscribe to Firestore Live Rooms
   useEffect(() => {
@@ -368,7 +411,11 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
     SHOWCASE_LIVE_ROOMS.forEach((r) => map.set(r.id, r));
     liveRooms.forEach((r) => map.set(r.id, r));
     return Array.from(map.values()).filter(
-      (r) => !blockedSet.has(r.hostId) && !blockedSet.has(r.hostName)
+      (r) =>
+        !r.isPrivateSolo &&
+        r.liveType !== 'solo' &&
+        !blockedSet.has(r.hostId) &&
+        !blockedSet.has(r.hostName)
     );
   }, [liveRooms, blockedSet]);
 
@@ -378,10 +425,12 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
     return allRooms.filter((r) => (r.category || '').toLowerCase().includes(key.split(' ')[0]));
   }, [allRooms, listCategory]);
 
-  const activeRoom = useMemo(
-    () => allRooms.find((r) => r.id === activeRoomId) || allRooms[0] || null,
-    [allRooms, activeRoomId]
-  );
+  const activeRoom = useMemo(() => {
+    if (privateSoloRoom && privateSoloRoom.id === activeRoomId) {
+      return privateSoloRoom;
+    }
+    return allRooms.find((r) => r.id === activeRoomId) || allRooms[0] || null;
+  }, [privateSoloRoom, allRooms, activeRoomId]);
 
   const mySeat = useMemo(() => {
     if (!activeRoom) return null;
@@ -709,55 +758,110 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
     setPkWinnerResult(null);
   };
 
-  const openGoLiveSetup = (format: 'solo' | 'group') => {
-    setNewRoomFormat(format);
+  const openGoLiveSetup = (liveType: PeaceLiveType) => {
+    if (!hasChannel) {
+      setShowChannelRequiredModal(true);
+      return;
+    }
+    setNewRoomLiveType(liveType);
     setShowGoLiveModal(true);
   };
 
   const handleStartLiveRoom = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasChannel) {
+      setShowGoLiveModal(false);
+      setShowChannelRequiredModal(true);
+      return;
+    }
     setLaunchingRoom(true);
     try {
       const roomId = `live-${currentUserId}-${Date.now()}`;
+      const isSoloPrivate = newRoomLiveType === 'solo';
+      const isGroupType = newRoomLiveType === 'group' || newRoomLiveType === 'battle';
+      const resolvedRoomFormat: 'solo' | 'group' = isGroupType ? 'group' : 'solo';
+      const hostName = userProfile.channelName || userProfile.name || 'Peaceverse Creator';
+      const hostAvatar = userProfile.channelAvatar || userProfile.avatar || '/icon-192.png';
       const fullSixSeats = buildDefaultSixSeats(
         currentUserId,
-        userProfile.name || 'Peaceverse Creator',
-        userProfile.avatar || '/icon-192.png',
+        hostName,
+        hostAvatar,
         newRoomMode === 'video'
       );
+
+      const defaultTypeLabel: Record<PeaceLiveType, string> = {
+        solo: 'Solo Live (Private)',
+        public: 'Public Live',
+        private: 'Private Subscribers Live',
+        group: 'Group Live',
+        battle: 'Battle Live (VS)',
+      };
+
+      const invitedList = newGroupInviteInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const battlePk =
+        newRoomLiveType === 'battle'
+          ? {
+              active: true,
+              startedAtMillis: Date.now(),
+              endsAtMillis: Date.now() + 5 * 60 * 1000,
+              hostScore: 0,
+              challengerScore: 0,
+              challengerName: newBattleOpponent.trim() || 'Ustad Tariq',
+              challengerAvatar: hostAvatar,
+            }
+          : undefined;
+
       const room: PeaceLiveRoom = {
         id: roomId,
-        title:
-          newRoomTitle.trim() ||
-          `${userProfile.name || 'Peaceverse'} - ${
-            newRoomFormat === 'solo' ? 'Solo Live' : '6-Seat Live'
-          }`,
+        title: newRoomTitle.trim() || `${hostName} - ${defaultTypeLabel[newRoomLiveType]}`,
         category: newRoomCategory,
         hostId: currentUserId,
-        hostName: userProfile.name || 'Peaceverse Creator',
-        hostAvatar: userProfile.avatar || '/icon-192.png',
-        coverImage: userProfile.avatar || '/icon-192.png',
+        hostName,
+        hostAvatar,
+        coverImage: hostAvatar,
         isLive: true,
         status: 'live',
-        roomFormat: newRoomFormat,
+        roomFormat: resolvedRoomFormat,
+        liveType: newRoomLiveType,
+        isPrivateSolo: isSoloPrivate,
+        subscribersOnly: newRoomLiveType === 'private',
+        invitedCreators: invitedList.length > 0 ? invitedList : undefined,
+        pkBattle: battlePk,
         viewersCount: 1,
+        likesCount: 0,
         totalBeans: 0,
-        seats: newRoomFormat === 'solo' ? [fullSixSeats[0]] : fullSixSeats,
+        seats: resolvedRoomFormat === 'solo' ? [fullSixSeats[0]] : fullSixSeats,
         createdAtMillis: Date.now(),
         startedAtMillis: Date.now(),
       };
-      setLiveRooms((prev) => [room, ...prev]);
+
+      if (isSoloPrivate) {
+        setPrivateSoloRoom(room);
+      } else {
+        setPrivateSoloRoom(null);
+        setLiveRooms((prev) => [room, ...prev]);
+        await createOrUpdatePeaceLiveRoom(room);
+      }
+
       setActiveRoomId(room.id);
       setViewMode('room');
       setShowGoLiveModal(false);
       setNewRoomTitle('');
+      setNewGroupInviteInput('');
       setPkWinnerResult(null);
-      await createOrUpdatePeaceLiveRoom(room);
-      triggerToast(
-        newRoomFormat === 'solo'
-          ? 'আপনার একক লাইভ (Solo Live) শুরু হয়েছে!'
-          : 'আপনার ৬-সিট গ্রুপ লাইভ রুম শুরু হয়েছে!'
-      );
+
+      const toastMap: Record<PeaceLiveType, string> = {
+        solo: 'Solo Live (Private) শুরু হয়েছে — এটি শুধু আপনার জন্য প্রাইভেট থাকবে।',
+        public: 'Public Live শুরু হয়েছে — সবাই দেখতে ও লাইক করতে পারবে!',
+        private: 'Private Live শুরু হয়েছে — শুধুমাত্র আপনার Subscribers দেখতে পারবে!',
+        group: 'Group Live শুরু হয়েছে — ২–৬ জন বন্ধু বা ক্রিয়েটর Invite করুন!',
+        battle: 'Battle Live (VS) শুরু হয়েছে — দর্শকদের Like ও Gift-এ পয়েন্ট বাড়বে!',
+      };
+      triggerToast(toastMap[newRoomLiveType]);
     } finally {
       setLaunchingRoom(false);
     }
@@ -1035,6 +1139,26 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
       [activeRoom.id]: (prev[activeRoom.id] || 0) + 1,
     }));
     spawnFloatingHeart(2);
+
+    // In Battle Live (PK), Likes also boost the selected creator's Battle score!
+    if (activeRoom.pkBattle?.active) {
+      const updatedPk = {
+        ...activeRoom.pkBattle,
+        hostScore:
+          pkGiftTarget === 'host'
+            ? activeRoom.pkBattle.hostScore + 1
+            : activeRoom.pkBattle.hostScore,
+        challengerScore:
+          pkGiftTarget === 'challenger'
+            ? activeRoom.pkBattle.challengerScore + 1
+            : activeRoom.pkBattle.challengerScore,
+      };
+      setLiveRooms((prev) =>
+        prev.map((r) => (r.id === activeRoom.id ? { ...r, pkBattle: updatedPk } : r))
+      );
+      void togglePeaceLivePkBattle(activeRoom.id, updatedPk);
+    }
+
     void publishLiveKitData(lkRoomRef.current, {
       type: 'like',
       senderId: currentUserId,
@@ -1143,22 +1267,52 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
       coins: gift.coins,
     });
 
-    await createOrUpdatePeaceLiveRoom(updatedRoom);
-    await sendPeaceLiveChatMessage(activeRoom.id, {
-      userId: currentUserId,
-      userName: userProfile.name || 'You',
-      userAvatar: userProfile.avatar,
-      text: chatGift.text,
-      isGift: true,
+    const recipientId =
+      activeRoom.pkBattle?.active && pkGiftTarget === 'challenger'
+        ? `${activeRoom.id}-challenger`
+        : activeRoom.hostId;
+    const recipientName =
+      activeRoom.pkBattle?.active && pkGiftTarget === 'challenger'
+        ? activeRoom.pkBattle.challengerName
+        : activeRoom.hostName;
+
+    recordGiftHistoryEntry({
+      senderId: currentUserId,
+      senderName: userProfile.channelName || userProfile.name || 'You',
+      senderAvatar: userProfile.channelAvatar || userProfile.avatar,
+      recipientId,
+      recipientName,
+      giftId: gift.id,
       giftName: gift.name,
       giftIcon: gift.icon,
-      giftCoins: gift.coins,
+      coins: gift.coins,
+      beans: hostBeans,
+      contextLabel: activeRoom.title,
+      liveType: activeRoom.liveType,
     });
+
+    if (!activeRoom.isPrivateSolo) {
+      await createOrUpdatePeaceLiveRoom(updatedRoom);
+      await sendPeaceLiveChatMessage(activeRoom.id, {
+        userId: currentUserId,
+        userName: userProfile.name || 'You',
+        userAvatar: userProfile.avatar,
+        text: chatGift.text,
+        isGift: true,
+        giftName: gift.name,
+        giftIcon: gift.icon,
+        giftCoins: gift.coins,
+      });
+    }
     return true;
   };
 
   const handleShareLive = async () => {
     if (!activeRoom) return;
+    if (onShareRoom) {
+      onShareRoom(activeRoom);
+      return;
+    }
     try {
       if (navigator.share) {
         await navigator.share({
@@ -1173,13 +1327,174 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
     } catch {}
   };
 
+  const handleEndLiveRoom = async () => {
+    if (!activeRoom) return;
+    const likesTotal = roomLikesMap[activeRoom.id] ?? activeRoom.likesCount ?? 0;
+    if (activeRoom.isPrivateSolo || activeRoom.liveType === 'solo') {
+      recordLiveHistoryFromRoom(activeRoom, likesTotal, { soloState: 'saved' });
+      setEndedSoloPromptRoom(activeRoom);
+      setPrivateSoloRoom(null);
+      setViewMode('list');
+      return;
+    }
+    recordLiveHistoryFromRoom(activeRoom, likesTotal);
+    await endPeaceLiveRoom(activeRoom.id);
+    setViewMode('list');
+    triggerToast('Live Room ended & saved to My Lives');
+  };
+
+  const renderChannelRequiredModal = () => {
+    if (!showChannelRequiredModal) return null;
+    return (
+      <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white text-zinc-950 rounded-3xl p-6 border border-zinc-200 shadow-2xl space-y-4 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#DC2626] flex items-center justify-center mx-auto">
+            <Tv className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-lg font-extrabold text-zinc-950">Create Channel First</h3>
+            <p className="text-xs text-zinc-600 leading-relaxed">
+              Live করার কোনো শর্ত নাই — 0 Subscriber, 0 Like, 0 Video থাকলেও সাথে সাথে Live করতে পারবেন! শুধু আপনার একটি Channel থাকতে হবে।
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowChannelRequiredModal(false)}
+              className="flex-1 h-10 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowChannelRequiredModal(false);
+                onRequireCreateChannel?.();
+              }}
+              className="flex-1 h-10 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
+            >
+              Create Channel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderEndedSoloModal = () => {
+    if (!endedSoloPromptRoom) return null;
+    return (
+      <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white text-zinc-950 rounded-3xl p-6 border border-zinc-200 shadow-2xl space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-extrabold text-zinc-950">Solo Live Ended</h3>
+            <button
+              type="button"
+              onClick={() => setEndedSoloPromptRoom(null)}
+              className="w-8 h-8 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-500 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-zinc-600">
+            আপনার প্রাইভেট Solo Live (&ldquo;{endedSoloPromptRoom.title}&rdquo;) শেষ হয়েছে। এখন কী করতে চান?
+          </p>
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                const room = endedSoloPromptRoom;
+                updateLiveHistorySoloState(room.id, 'uploaded');
+                setEndedSoloPromptRoom(null);
+                onUploadSoloAsVideo?.(room);
+                triggerToast('Solo Live ভিডিও আপলোড করার জন্য প্রস্তুত!');
+              }}
+              className="w-full h-11 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Upload Now as Video</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                updateLiveHistorySoloState(endedSoloPromptRoom.id, 'saved');
+                setEndedSoloPromptRoom(null);
+                triggerToast('My Lives-এ সেভ করা হয়েছে!');
+              }}
+              className="w-full h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Save to My Lives</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                updateLiveHistorySoloState(endedSoloPromptRoom.id, 'deleted');
+                setEndedSoloPromptRoom(null);
+                triggerToast('Solo Live ডিলিট করা হয়েছে');
+              }}
+              className="w-full h-10 rounded-xl bg-red-50 hover:bg-red-100 text-[#DC2626] text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderGoLiveModal = () => {
     if (!showGoLiveModal) return null;
+    const liveOptions: Array<{
+      id: PeaceLiveType;
+      title: string;
+      desc: string;
+      badge: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }> = [
+      {
+        id: 'solo',
+        title: 'Solo Live',
+        desc: 'Private · কেউ দেখবে না · পরে Upload/Save/Delete',
+        badge: 'Private',
+        icon: Lock,
+      },
+      {
+        id: 'public',
+        title: 'Public Live',
+        desc: 'সবাই দেখবে · Like, Comment, Share, Viewers',
+        badge: 'Public',
+        icon: Globe,
+      },
+      {
+        id: 'private',
+        title: 'Private Live',
+        desc: 'শুধু Subscribers দেখবে (Subscribe to Watch)',
+        badge: 'Subscribers',
+        icon: UserCheck,
+      },
+      {
+        id: 'group',
+        title: 'Group Live',
+        desc: 'Invite Friends (2–6 Creators) · Video & Chat',
+        badge: '2-6 Co-Hosts',
+        icon: Users,
+      },
+      {
+        id: 'battle',
+        title: 'Battle Live',
+        desc: '2 Creators Split-Screen · Likes & Gifts Score',
+        badge: 'VS Mode',
+        icon: Swords,
+      },
+    ];
+
     return (
       <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
         <form
           onSubmit={handleStartLiveRoom}
-          className="w-full sm:max-w-md bg-[#0D1117] text-white border border-white/15 rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl"
+          className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto bg-[#0D1117] text-white border border-white/15 rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -1187,9 +1502,9 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
                 <Radio className="w-5 h-5 text-white" />
               </span>
               <div>
-                <h2 className="text-base font-extrabold">সহজে লাইভ শুরু করুন (Go Live)</h2>
+                <h2 className="text-base font-extrabold">Go Live — 5 Live Options</h2>
                 <p className="text-[11px] text-zinc-400">
-                  ১-ট্যাপে লাইভ · চ্যাট ও কয়েন গিফট সহ
+                  0 Subscriber হলেও সাথে সাথে Live শুরু করুন
                 </p>
               </div>
             </div>
@@ -1203,58 +1518,80 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
             </button>
           </div>
 
-          {/* Super Easy Mode Picker: Solo Live vs 6-Seat Group Live */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => setNewRoomFormat('solo')}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                newRoomFormat === 'solo'
-                  ? 'bg-emerald-500/20 border-emerald-400 ring-1 ring-emerald-400'
-                  : 'bg-white/5 border-white/15 hover:bg-white/10'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Video className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="text-xs font-extrabold text-white">একক লাইভ</span>
-              </div>
-              <p className="text-[10px] text-zinc-300 leading-snug">
-                Solo Live · একা লাইভ, চ্যাট ও কয়েন গিফট
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setNewRoomFormat('group')}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                newRoomFormat === 'group'
-                  ? 'bg-rose-500/20 border-rose-400 ring-1 ring-rose-400'
-                  : 'bg-white/5 border-white/15 hover:bg-white/10'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <Users className="w-4 h-4 text-rose-400 shrink-0" />
-                <span className="text-xs font-extrabold text-white">৬ জন গ্রুপ লাইভ</span>
-              </div>
-              <p className="text-[10px] text-zinc-300 leading-snug">
-                ৬ জন একসাথে ভিডিও + অডিও, গিফট ও PK
-              </p>
-            </button>
+          {/* 5 Live Options Picker */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {liveOptions.map((opt) => {
+              const Icon = opt.icon;
+              const selected = newRoomLiveType === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setNewRoomLiveType(opt.id)}
+                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                    selected
+                      ? 'bg-emerald-500/20 border-emerald-400 ring-1 ring-emerald-400'
+                      : 'bg-white/5 border-white/15 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5 mb-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-white">
+                      <Icon className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{opt.title}</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold text-zinc-300">
+                      {opt.badge}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-zinc-300 leading-snug">{opt.desc}</p>
+                </button>
+              );
+            })}
           </div>
 
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-zinc-300 mb-1.5">
-                Live Title (ইচ্ছা হলে লিখুন)
+                Live Title
               </label>
               <input
                 type="text"
                 value={newRoomTitle}
                 onChange={(e) => setNewRoomTitle(e.target.value)}
-                placeholder={`${userProfile.name || 'Your'} - Live Quran & Talk`}
+                placeholder={`${userProfile.channelName || userProfile.name || 'Your'} - Live Quran & Talk`}
                 className="w-full h-11 px-3.5 rounded-xl bg-white/10 border border-white/15 text-sm text-white placeholder:text-zinc-400 focus:outline-none focus:border-emerald-400"
               />
             </div>
+
+            {newRoomLiveType === 'battle' && (
+              <div>
+                <label className="block text-xs font-bold text-amber-300 mb-1.5">
+                  Battle Opponent Creator Name
+                </label>
+                <input
+                  type="text"
+                  value={newBattleOpponent}
+                  onChange={(e) => setNewBattleOpponent(e.target.value)}
+                  placeholder="Opponent creator name..."
+                  className="w-full h-10 px-3 rounded-xl bg-white/10 border border-amber-400/40 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-amber-400"
+                />
+              </div>
+            )}
+
+            {newRoomLiveType === 'group' && (
+              <div>
+                <label className="block text-xs font-bold text-emerald-300 mb-1.5">
+                  Invite Friends / Creators (Optional, comma separated)
+                </label>
+                <input
+                  type="text"
+                  value={newGroupInviteInput}
+                  onChange={(e) => setNewGroupInviteInput(e.target.value)}
+                  placeholder="e.g. Qari Ahmad, Sadia Rahman"
+                  className="w-full h-10 px-3 rounded-xl bg-white/10 border border-emerald-400/40 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -1312,11 +1649,7 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
           >
             <Radio className="w-4 h-4" />
             <span>
-              {launchingRoom
-                ? 'Starting Live...'
-                : newRoomFormat === 'solo'
-                ? 'একক লাইভ শুরু করুন (Start Solo)'
-                : '৬-সিট গ্রুপ লাইভ শুরু করুন'}
+              {launchingRoom ? 'Starting Live...' : `Start ${newRoomLiveType.toUpperCase()} Live Now`}
             </span>
           </button>
         </form>
@@ -1325,7 +1658,7 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
   };
 
   // =========================================================================
-  // VIEW 1: LIKEE / TIKTOK LIVE ROOM LIST (EASY SOLO + 6-SEAT GROUP LIVE)
+  // VIEW 1: LIVE DISCOVERY & ALL 5 GO LIVE OPTIONS
   // =========================================================================
   if (viewMode === 'list' || !activeRoom) {
     return (
@@ -1340,44 +1673,73 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
                   <span>PEACE LIVE</span>
                 </span>
                 <span className="text-xs font-semibold text-emerald-400">
-                  {allRooms.length} Active · Solo &amp; 6-Seat Rooms
+                  {allRooms.length} Live Now · No Subscriber Limit
                 </span>
               </div>
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
                 Peaceverse24 Live Rooms
               </h1>
               <p className="text-xs sm:text-sm text-zinc-300">
-                এককভাবে লাইভ করুন অথবা ৫–৬ জন মিলে গ্রুপ লাইভে আসুন — লাইক, চ্যাট ও কয়েন গিফট সহ!
+                {hasChannel
+                  ? '0 Subscriber থাকলেও সাথে সাথে Live শুরু করুন — Solo, Public, Private, Group অথবা Battle Live!'
+                  : 'Live করতে শুধু আপনার একটি Channel থাকতে হবে (কোনো শর্ত নেই)।'}
               </p>
             </div>
 
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
               <button
                 type="button"
-                onClick={() => openGoLiveSetup('solo')}
+                onClick={() => openGoLiveSetup('public')}
                 className="h-11 px-4 rounded-xl bg-gradient-to-r from-[#DC2626] to-[#E11D48] hover:brightness-110 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
               >
-                <Video className="w-4 h-4" />
-                <span>একক লাইভ (Solo)</span>
+                <Radio className="w-4 h-4" />
+                <span>Go Live Now</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openGoLiveSetup('solo')}
+                className="h-10 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Lock className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Solo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openGoLiveSetup('private')}
+                className="h-10 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-amber-300" />
+                <span>Private</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => openGoLiveSetup('group')}
-                className="h-11 px-4 rounded-xl bg-gradient-to-r from-[#16A34A] to-emerald-600 hover:brightness-110 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-lg shadow-emerald-600/25 cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
+                className="h-10 px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Users className="w-4 h-4" />
-                <span>৬ জন গ্রুপ লাইভ</span>
+                <Users className="w-3.5 h-3.5" />
+                <span>Group</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openGoLiveSetup('battle')}
+                className="h-10 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-zinc-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Swords className="w-3.5 h-3.5" />
+                <span>Battle</span>
               </button>
 
               {onOpenHostWallet && (
                 <button
                   type="button"
                   onClick={onOpenHostWallet}
-                  className="h-11 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="h-10 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <Wallet className="w-4 h-4 text-emerald-400" />
-                  <span>Coins &amp; Wallet</span>
+                  <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Wallet</span>
                 </button>
               )}
             </div>
@@ -1450,28 +1812,34 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/35" />
 
-                    {/* Top Left Live + PK Tags */}
+                    {/* Top Left Live + Mode + PK Tags */}
                     <div className="absolute top-3 left-3 flex items-center gap-1.5">
                       <span className="px-2 py-0.5 rounded-md bg-[#DC2626] text-white text-[10px] font-extrabold inline-flex items-center gap-1">
                         <Radio className="w-3 h-3 animate-pulse" />
                         <span>LIVE</span>
                       </span>
+                      {room.subscribersOnly && (
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-950/90 border border-amber-400/50 text-amber-300 text-[10px] font-extrabold inline-flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          <span>Subscribers</span>
+                        </span>
+                      )}
                       {room.pkBattle?.active && (
                         <span className="px-2 py-0.5 rounded-md bg-amber-400 text-zinc-950 text-[10px] font-extrabold inline-flex items-center gap-1">
                           <Swords className="w-3 h-3" />
-                          <span>PK</span>
+                          <span>BATTLE</span>
                         </span>
                       )}
                     </div>
 
-                    {/* Top Right Viewers & Solo / 6-Seat indicator */}
+                    {/* Top Right Viewers & Group / Public indicator */}
                     <div className="absolute top-3 right-3 flex items-center gap-1.5">
                       <span className="px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold inline-flex items-center gap-1 tabular-nums">
                         <Users className="w-3 h-3 text-emerald-400" />
                         <span>{formatViewers(room.viewersCount)}</span>
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-black/75 text-emerald-300 text-[10px] font-bold tabular-nums">
-                        {isSoloRoom ? 'Solo Live' : `${occupiedCount}/6 Seats`}
+                        {isSoloRoom ? 'Public Live' : `${occupiedCount}/6 Seats`}
                       </span>
                     </div>
 
@@ -1503,6 +1871,8 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
         )}
 
         {renderGoLiveModal()}
+        {renderChannelRequiredModal()}
+        {renderEndedSoloModal()}
       </div>
     );
   }
@@ -1693,7 +2063,7 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
 
           <button
             type="button"
-            onClick={() => openGoLiveSetup(activeRoom.roomFormat === 'solo' ? 'solo' : 'group')}
+            onClick={() => openGoLiveSetup(activeRoom.liveType || (activeRoom.roomFormat === 'solo' ? 'public' : 'group'))}
             className="h-10 px-3.5 rounded-xl bg-gradient-to-r from-[#DC2626] to-[#16A34A] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Video className="w-4 h-4" />
@@ -1728,7 +2098,11 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
                   {activeRoom.title}
                 </h2>
                 <span className="px-1.5 py-0.5 rounded bg-[#DC2626] text-[9px] font-extrabold shrink-0">
-                  LIVE
+                  {activeRoom.isPrivateSolo
+                    ? 'SOLO PRIVATE'
+                    : activeRoom.subscribersOnly
+                    ? 'SUBSCRIBERS'
+                    : 'LIVE'}
                 </span>
               </div>
               <p className="text-[11px] text-zinc-300 truncate tabular-nums">
@@ -1736,22 +2110,24 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleFollowClick}
-              className={`h-9 px-3 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
-                isFollowingHost
-                  ? 'bg-white text-zinc-950'
-                  : 'bg-[#DC2626] hover:bg-[#B91C1C] text-white'
-              }`}
-            >
-              {isFollowingHost ? (
-                <UserCheck className="w-3.5 h-3.5 text-[#16A34A]" />
-              ) : (
-                <UserPlus className="w-3.5 h-3.5" />
-              )}
-              <span>{isFollowingHost ? 'Following' : 'Follow'}</span>
-            </button>
+            {!isRoomHost && (
+              <button
+                type="button"
+                onClick={handleFollowClick}
+                className={`h-9 px-3 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                  isFollowingHost
+                    ? 'bg-white text-zinc-950'
+                    : 'bg-[#DC2626] hover:bg-[#B91C1C] text-white'
+                }`}
+              >
+                {isFollowingHost ? (
+                  <UserCheck className="w-3.5 h-3.5 text-[#16A34A]" />
+                ) : (
+                  <UserPlus className="w-3.5 h-3.5" />
+                )}
+                <span>{isFollowingHost ? 'Subscribed' : 'Subscribe'}</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -1795,15 +2171,11 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
             {isRoomHost && (
               <button
                 type="button"
-                onClick={async () => {
-                  await endPeaceLiveRoom(activeRoom.id);
-                  setViewMode('list');
-                  triggerToast('Live Room ended');
-                }}
+                onClick={() => void handleEndLiveRoom()}
                 className="h-10 px-3 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>End</span>
+                <span>End Live</span>
               </button>
             )}
           </div>
@@ -1841,7 +2213,7 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
             </div>
 
             <div className="flex items-center justify-center gap-2 text-[11px]">
-              <span className="text-zinc-300 font-semibold">Support in PK:</span>
+              <span className="text-zinc-300 font-semibold">Support in Battle (Likes &amp; Gifts):</span>
               <button
                 type="button"
                 onClick={() => setPkGiftTarget('host')}
@@ -1868,8 +2240,31 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
           </div>
         )}
 
-        {/* STAGE VIDEO + 6-SEAT GRID + FLOATING ANIMATIONS */}
+        {/* STAGE VIDEO + PRIVATE SUBSCRIBERS GATE + GROUP INVITE + 6-SEAT GRID */}
         <div className="relative p-3 sm:p-4 space-y-3.5">
+          {/* Private Live Lock Gate for non-subscribed viewers */}
+          {activeRoom.subscribersOnly && !isRoomHost && !isFollowingHost && (
+            <div className="absolute inset-0 z-40 bg-zinc-950/92 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center space-y-4">
+              <div className="w-16 h-16 rounded-full bg-amber-400/20 border-2 border-amber-400 flex items-center justify-center">
+                <Lock className="w-8 h-8 text-amber-300" />
+              </div>
+              <div className="space-y-1 max-w-xs">
+                <h3 className="text-lg font-extrabold text-white">Subscribe to Watch</h3>
+                <p className="text-xs text-zinc-300">
+                  এটি {activeRoom.hostName}-এর Private Live — দেখতে হলে চ্যানেলটি Subscribe করুন।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleFollowClick}
+                className="h-11 px-6 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-lg cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Subscribe &amp; Watch Live</span>
+              </button>
+            </div>
+          )}
+
           {/* Small Rose Flying Animation */}
           {smallGiftFly && (
             <div
@@ -1991,7 +2386,13 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
                   <span>LIVE</span>
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-black/65 text-emerald-300 text-[11px] font-bold">
-                  {activeRoom.roomFormat === 'solo' ? 'Solo Live · Host' : 'Seat 1 · Host'}
+                  {activeRoom.isPrivateSolo
+                    ? 'Solo Live (Private)'
+                    : activeRoom.subscribersOnly
+                    ? 'Private Subscribers Live'
+                    : activeRoom.roomFormat === 'solo'
+                    ? 'Public Live · Host'
+                    : 'Group Live · 2–6 Creators'}
                 </span>
               </div>
 
@@ -2015,26 +2416,39 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
             </div>
           )}
 
-          {/* LOCAL BROADCASTER + PK ACTION STRIP */}
+          {/* LOCAL BROADCASTER + BATTLE + GROUP INVITE STRIP */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
-              {pk?.active ? (
+              {!activeRoom.isPrivateSolo && (
+                pk?.active ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleStartOrEndPk()}
+                    className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Swords className="w-4 h-4" />
+                    <span>End Battle &amp; Winner</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowPkSetup((v) => !v)}
+                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#DC2626] to-[#F59E0B] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Swords className="w-4 h-4" />
+                    <span>Battle Live (VS)</span>
+                  </button>
+                )
+              )}
+
+              {activeRoom.roomFormat === 'group' && (
                 <button
                   type="button"
-                  onClick={() => void handleStartOrEndPk()}
-                  className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => setShowGroupInviteBox((v) => !v)}
+                  className="h-10 px-3.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Swords className="w-4 h-4" />
-                  <span>Finish PK &amp; Show Winner</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowPkSetup((v) => !v)}
-                  className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#DC2626] to-[#F59E0B] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Swords className="w-4 h-4" />
-                  <span>PK Battle Mode</span>
+                  <UserPlus className="w-4 h-4" />
+                  <span>Invite Creator</span>
                 </button>
               )}
 
@@ -2076,14 +2490,14 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
                     </button>
                   )}
 
-                  {isRoomHost && activeRoom.roomFormat === 'solo' && (
+                  {isRoomHost && activeRoom.roomFormat === 'solo' && !activeRoom.isPrivateSolo && (
                     <button
                       type="button"
                       onClick={() => void handleConvertSoloToGroup()}
                       className="h-10 px-3.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Users className="w-4 h-4" />
-                      <span>Add Guests (6-Seat)</span>
+                      <span>Switch to Group Live</span>
                     </button>
                   )}
                 </>
@@ -2091,11 +2505,42 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
             </div>
 
             <span className="text-[11px] text-zinc-400 font-semibold">
-              {activeRoom.roomFormat === 'solo'
-                ? 'Solo Live · Gift & Chat Ready'
-                : `${allSixSeats.filter((s) => Boolean(s.userId)).length}/6 Speakers Active`}
+              {activeRoom.isPrivateSolo
+                ? 'Private Solo · Saved on End'
+                : activeRoom.roomFormat === 'solo'
+                ? 'Like · Comment · Share'
+                : `${allSixSeats.filter((s) => Boolean(s.userId)).length}/6 Creators Active`}
             </span>
           </div>
+
+          {/* Group Live Quick Invite Panel */}
+          {showGroupInviteBox && activeRoom.roomFormat === 'group' && (
+            <div className="p-3.5 rounded-2xl bg-emerald-950/50 border border-emerald-400/30 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <input
+                type="text"
+                value={groupInviteInput}
+                onChange={(e) => setGroupInviteInput(e.target.value)}
+                placeholder="Friend or Creator name to invite..."
+                className="flex-1 h-10 px-3 rounded-xl bg-black/40 border border-white/15 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-emerald-400"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const name = groupInviteInput.trim() || 'Creator';
+                  try {
+                    await navigator.clipboard?.writeText(window.location.href);
+                  } catch {}
+                  setGroupInviteInput('');
+                  setShowGroupInviteBox(false);
+                  triggerToast(`Invite link copied for ${name}!`);
+                }}
+                className="h-10 px-4 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>Copy Invite Link</span>
+              </button>
+            </div>
+          )}
 
           {/* PK Challenger Setup Panel */}
           {showPkSetup && !pk?.active && (
@@ -2396,6 +2841,8 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
 
       {/* Go Live Setup Modal (also accessible from inside a room) */}
       {renderGoLiveModal()}
+      {renderChannelRequiredModal()}
+      {renderEndedSoloModal()}
 
       <YtGiftModal
         isOpen={showGiftModal}

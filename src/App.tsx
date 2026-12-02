@@ -21,6 +21,8 @@ import {
   GoldenCashoutRequest,
   NidVerificationData,
   PeaceLiveRoom,
+  PeaceLiveType,
+  PostComment,
 } from './types';
 import { YtTopHeader } from './components/youtube/YtTopHeader';
 import { YtBottomNav } from './components/youtube/YtBottomNav';
@@ -34,6 +36,7 @@ import { YtVideoWatchModal } from './components/youtube/YtVideoWatchModal';
 import { YtGiftModal } from './components/youtube/YtGiftModal';
 import { YtWalletModal } from './components/youtube/YtWalletModal';
 import { YtReportBlockModal } from './components/youtube/YtReportBlockModal';
+import { YtShareModal, ShareTargetPayload } from './components/youtube/YtShareModal';
 import { SHOWCASE_VIDEOS } from './data/youtubeShowcase';
 import { PeaceGift, calculateGiftSplit } from './data/peaceGifts';
 import { AdminMasterHub } from './components/admin/AdminMasterHub';
@@ -125,7 +128,12 @@ import {
   saveUserWalletAndNidToFirestore,
   getBlockedCreatorIds,
   toggleBlockedCreatorId,
+  subscribeToPeaceLiveRooms,
 } from './lib/firebase';
+import {
+  recordLocalSubscriptionMeta,
+  recordGiftHistoryEntry,
+} from './lib/channelExtras';
 import { SearchedUserProfile } from './types';
 import {
   registerPushServiceWorker,
@@ -195,8 +203,12 @@ export default function App() {
   }, [currentTab]);
   const [searchQuery, setSearchQuery] = useState('');
   const [liveResetTick, setLiveResetTick] = useState(0);
-  const [liveRequestedFormat, setLiveRequestedFormat] = useState<'solo' | 'group' | null>(null);
+  const [liveRequestedFormat, setLiveRequestedFormat] = useState<PeaceLiveType | null>(null);
   const [liveLaunchTick, setLiveLaunchTick] = useState(0);
+  const [liveRooms, setLiveRooms] = useState<PeaceLiveRoom[]>([]);
+  const [liveRequestedRoomId, setLiveRequestedRoomId] = useState<string | null>(null);
+  const [liveRequestedRoomTick, setLiveRequestedRoomTick] = useState(0);
+  const [shareTarget, setShareTarget] = useState<ShareTargetPayload | null>(null);
   const [userSearchResults, setUserSearchResults] = useState<SearchedUserProfile[]>([]);
   const [postSearchResults, setPostSearchResults] = useState<PostItem[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
@@ -559,6 +571,14 @@ export default function App() {
     }
   }, []);
 
+  // Live Discovery subscription (excludes private solo lives)
+  useEffect(() => {
+    const unsub = subscribeToPeaceLiveRooms((rooms) => {
+      setLiveRooms(rooms.filter((r) => !r.isPrivateSolo && r.liveType !== 'solo'));
+    });
+    return () => unsub();
+  }, []);
+
   // Sync sensitive-data copy protection setting and enforce right-click/copy guard on [data-sensitive="true"]
   useEffect(() => {
     const syncCopySetting = () => {
@@ -693,8 +713,17 @@ export default function App() {
     if (isAuthChecking || firebaseUser || showAdminPortal) return;
     const timer = window.setTimeout(() => {
       void tryAutoGoogleOneTapSignIn();
-    }, 300);
-    return () => window.clearTimeout(timer);
+    }, 250);
+    const handleFirstTap = () => {
+      if (!auth.currentUser) {
+        void tryAutoGoogleOneTapSignIn();
+      }
+    };
+    window.addEventListener('pointerdown', handleFirstTap, { once: true, passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', handleFirstTap);
+    };
   }, [isAuthChecking, firebaseUser, showAdminPortal]);
 
   // Sync Firebase Auth State & Enforce Landing / Home redirection rules
@@ -762,6 +791,9 @@ export default function App() {
             email: usr.email || prev.email,
             avatar: nextAvatar,
             isCreator: Boolean((sameAccount && prev.isCreator) || localChannelCreated),
+            channelBanner: sameAccount ? prev.channelBanner || '' : '',
+            channelCommentsEnabled: sameAccount ? prev.channelCommentsEnabled ?? true : true,
+            defaultVideoPrivacy: sameAccount ? prev.defaultVideoPrivacy || 'public' : 'public',
             coverPhoto:
               sameAccount && !isDefaultCover(prev.coverPhoto)
                 ? prev.coverPhoto
@@ -773,6 +805,7 @@ export default function App() {
                   : prev.friendsCount || 0
                 : 0,
             bio: sameAccount ? prev.bio || '' : '',
+            phone: sameAccount ? prev.phone || '' : '',
             profileCategory: sameAccount ? prev.profileCategory || '' : '',
             location: sameAccount ? prev.location || '' : '',
             hometown: sameAccount ? prev.hometown || '' : '',
@@ -907,6 +940,19 @@ export default function App() {
               avatar: nextAvatar,
               coverPhoto: nextCoverPhoto,
               isCreator: resolvedIsCreator,
+              channelName: prev.channelName || remote.channelName || '',
+              channelHandle: prev.channelHandle || remote.channelHandle || '',
+              channelAvatar: prev.channelAvatar || remote.channelAvatar || '',
+              channelBanner: prev.channelBanner || remote.channelBanner || '',
+              channelPasswordSet: Boolean(prev.channelPasswordSet || remote.channelPasswordSet),
+              channelCommentsEnabled:
+                prev.channelCommentsEnabled !== undefined
+                  ? prev.channelCommentsEnabled
+                  : remote.channelCommentsEnabled !== undefined
+                  ? remote.channelCommentsEnabled
+                  : true,
+              defaultVideoPrivacy: prev.defaultVideoPrivacy || remote.defaultVideoPrivacy || 'public',
+              phone: prev.phone || remote.phone || '',
               profileCategory: prev.profileCategory || remote.profileCategory || '',
               whatsapp: prev.whatsapp || remote.whatsapp || '',
               imo: prev.imo || remote.imo || '',
@@ -1651,13 +1697,15 @@ export default function App() {
     if (!safeText) return;
     const commentAuthorName = sanitizeInput(effectiveProfile.name || userProfile.name, 80);
     const commentAuthorAvatar = effectiveProfile.avatar || userProfile.avatar;
-    const newComment = {
+    const newComment: PostComment = {
       id: `c-${Date.now()}`,
+      authorId: effectiveProfile.id || userProfile.id,
       author: commentAuthorName,
       avatar: commentAuthorAvatar,
       text: safeText,
       timeAgo: 'Just now',
       likes: 0,
+      replies: [],
     };
 
     const existingPost =
@@ -1701,6 +1749,107 @@ export default function App() {
       `মন্তব্য করেছেন: "${safeText.slice(0, 60)}"`
     );
   };
+
+  const handleReplyComment = (postId: string, parentCommentId: string, text: string) => {
+    const safeText = sanitizeInput(text, POST_MAX_LENGTH);
+    if (!safeText) return;
+    const reply: PostComment = {
+      id: `cr-${Date.now()}`,
+      authorId: effectiveProfile.id || userProfile.id,
+      author: sanitizeInput(effectiveProfile.name || userProfile.name, 80),
+      avatar: effectiveProfile.avatar || userProfile.avatar,
+      text: safeText,
+      timeAgo: 'Just now',
+      likes: 0,
+    };
+
+    const applyReply = (p: PostItem): PostItem => ({
+      ...p,
+      comments: (p.comments || []).map((c) =>
+        c.id === parentCommentId
+          ? { ...c, replies: [...(c.replies || []), reply] }
+          : c
+      ),
+    });
+
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) => (p.id === postId ? applyReply(p) : p));
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase ? [...prev, applyReply(showcase)] : prev;
+    });
+  };
+
+  const handleLikeComment = (postId: string, commentId: string) => {
+    const applyLike = (c: PostComment): PostComment => {
+      if (c.id !== commentId) {
+        return c.replies
+          ? { ...c, replies: c.replies.map(applyLike) }
+          : c;
+      }
+      const nextLiked = !c.isLiked;
+      return {
+        ...c,
+        isLiked: nextLiked,
+        likes: Math.max(0, (c.likes || 0) + (nextLiked ? 1 : -1)),
+      };
+    };
+
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) =>
+          p.id === postId ? { ...p, comments: (p.comments || []).map(applyLike) } : p
+        );
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase
+        ? [...prev, { ...showcase, comments: (showcase.comments || []).map(applyLike) }]
+        : prev;
+    });
+  };
+
+  const handleDeleteComment = (postId: string, commentId: string) => {
+    const removeComment = (list: PostComment[]): PostComment[] =>
+      list
+        .filter((c) => c.id !== commentId)
+        .map((c) => (c.replies ? { ...c, replies: removeComment(c.replies) } : c));
+
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) =>
+          p.id === postId
+            ? {
+                ...p,
+                comments: removeComment(p.comments || []),
+                commentsCount: Math.max(0, (p.commentsCount ?? p.comments?.length ?? 1) - 1),
+              }
+            : p
+        );
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase
+        ? [
+            ...prev,
+            {
+              ...showcase,
+              comments: removeComment(showcase.comments || []),
+              commentsCount: Math.max(
+                0,
+                (showcase.commentsCount ?? showcase.comments?.length ?? 1) - 1
+              ),
+            },
+          ]
+        : prev;
+    });
+  };
+
+  const handleUpdatePost = React.useCallback((postId: string, patch: Partial<PostItem>) => {
+    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, ...patch } : p)));
+    if (patch.status && patch.status !== 'draft') {
+      moderateRealtimePost(postId, patch.status, patch.moderationReason || '');
+    }
+  }, []);
 
   const handleSharePost = (postId: string) => {
     setPosts((prev) => {
@@ -1928,15 +2077,18 @@ export default function App() {
       translation: newPost.translation ? sanitizeInput(newPost.translation, POST_MAX_LENGTH) : newPost.translation,
     };
 
-    // Close modal & immediately show Facebook-identical "Posting..." charging ring below Stories
+    // Close modal & immediately show charging ring if not a Draft
     setShowCreatePost(false);
     setInitialPostPhotos([]);
-    navigateToTab('home');
-    try {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch {}
-
-    setPendingUploadPost({ post: sanitizedPost, progress: 14 });
+    if (sanitizedPost.status !== 'draft') {
+      navigateToTab('home');
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch {}
+      setPendingUploadPost({ post: sanitizedPost, progress: 14 });
+    } else {
+      setPosts((prev) => [sanitizedPost, ...prev.filter((p) => p.id !== sanitizedPost.id)]);
+    }
 
     const stageTimer1 = window.setTimeout(() => {
       setPendingUploadPost((cur) => (cur?.post.id === sanitizedPost.id ? { ...cur, progress: 42 } : cur));
@@ -1988,7 +2140,11 @@ export default function App() {
     );
 
     const prefs = loadPeaceSettings();
-    if (prefs.creatorNotifyFollowersOnPost && (newPost.privacy || 'public') === 'public') {
+    if (
+      prefs.creatorNotifyFollowersOnPost &&
+      sanitizedPost.status !== 'draft' &&
+      (newPost.privacy || 'public') === 'public'
+    ) {
       const contentType =
         newPost.mediaType === 'video' ? 'video' : newPost.mediaType === 'image' ? 'photo' : 'post';
       const creatorName = newPost.author?.name || 'প্রিয় দাদা';
@@ -2569,6 +2725,7 @@ export default function App() {
       if (!firebaseUser) {
         const current = isTargetFollowedLocally(targetId, post.author.name);
         setTargetFollowedLocally(!current, targetId, post.author.name);
+        recordLocalSubscriptionMeta(!current, targetId, post.author.name, post.author.avatar);
         setFollowsTick((t) => t + 1);
         return;
       }
@@ -2579,27 +2736,22 @@ export default function App() {
         targetId,
         post.author.name,
         post.author.avatar
-      ).then(() => {
+      ).then((followed) => {
+        recordLocalSubscriptionMeta(followed, targetId, post.author.name, post.author.avatar);
         setFollowsTick((t) => t + 1);
       });
     },
     [firebaseUser, effectiveProfile.name, effectiveProfile.avatar]
   );
 
-  const handleNativeShareVideo = React.useCallback(async (post: PostItem) => {
+  const handleOpenSharePostModal = React.useCallback((post: PostItem) => {
     handleSharePost(post.id);
-    const shareData = {
-      title: post.contentBangla || 'Peaceverse24 — Peace in Every Video',
+    setShareTarget({
+      title: post.contentBangla || 'Peaceverse24 Video',
       text: `${post.author.name}: ${post.contentBangla || 'Watch on Peaceverse24'}`,
-      url: window.location.href,
-    };
-    try {
-      if (navigator.share) {
-        await navigator.share(shareData);
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(window.location.href);
-      }
-    } catch {}
+      url: `${window.location.origin}/?postId=${encodeURIComponent(post.id)}`,
+      kind: post.isShort || post.videoKind === 'reel' ? 'short' : 'video',
+    });
   }, []);
 
   const handleToggleBlockCreator = React.useCallback((creatorId: string) => {
@@ -2632,8 +2784,8 @@ export default function App() {
         } catch {}
         setAccountReactivatedToast(
           localHasChannel
-            ? `Welcome back, ${usr.displayName || 'Creator'}!`
-            : `Signed in with Gmail! Tap Create Channel to upload videos.`
+            ? `স্বাগতম, ${usr.displayName || 'Creator'}!`
+            : `আপনার মেইল আইডি (${usr.email || 'Gmail'}) চালু হয়েছে! চ্যানেল তৈরি করতে নাম ও ফোন নাম্বার দিন।`
         );
         setTimeout(() => setAccountReactivatedToast(null), 4500);
       }
@@ -2666,6 +2818,28 @@ export default function App() {
     [firebaseUser]
   );
 
+  const handleDeleteChannel = React.useCallback(async () => {
+    const cleared: UserProfile = {
+      ...userProfile,
+      isCreator: false,
+      channelName: '',
+      channelHandle: '',
+      channelAvatar: '',
+      channelBanner: '',
+      channelPasswordSet: false,
+    };
+    setUserProfile(cleared);
+    if (firebaseUser?.uid) {
+      try {
+        localStorage.removeItem(`peaceverse_channel_created_${firebaseUser.uid}`);
+      } catch {}
+    }
+    await saveUserProfileToFirestore(cleared);
+    setAccountReactivatedToast('আপনার চ্যানেল ডিলিট করা হয়েছে।');
+    setTimeout(() => setAccountReactivatedToast(null), 4000);
+    navigateToTab('home');
+  }, [userProfile, firebaseUser]);
+
   const openCreateOrUpload = React.useCallback(
     (mode: 'choose' | 'video' | 'short' = 'choose') => {
       requireAuthOrRun(() => {
@@ -2683,6 +2857,7 @@ export default function App() {
   useHistoryBack(Boolean(watchingVideoPost), () => setWatchingVideoPost(null), 'yt-watch');
   useHistoryBack(showYtUpload, () => setShowYtUpload(false), 'yt-upload');
   useHistoryBack(Boolean(reportTarget), () => setReportTarget(null), 'yt-report');
+  useHistoryBack(Boolean(shareTarget), () => setShareTarget(null), 'yt-share');
 
   // Clean logout handler
   const handleLogout = async () => {
@@ -2949,8 +3124,11 @@ export default function App() {
             onToggleSubscribe={handleToggleSubscribeCreator}
             onToggleLike={(postId) => handleToggleReaction(postId, 'like')}
             onToggleSave={handleToggleSave}
-            onShare={handleNativeShareVideo}
+            onShare={handleOpenSharePostModal}
             onAddComment={handleAddComment}
+            onReplyComment={handleReplyComment}
+            onLikeComment={handleLikeComment}
+            onDeleteComment={handleDeleteComment}
             onOpenGift={(p) => setSelectedGiftPost(p)}
             onOpenReportBlock={(p) =>
               setReportTarget({
@@ -2963,14 +3141,18 @@ export default function App() {
             }
           />
         ) : currentTab === 'live' ? (
-          /* LIVE TAB: Likee/TikTok-Style LiveKit 6-Seat Peace Live + PK Battle */
+          /* LIVE TAB: Solo, Public, Private, Group & Battle Live Modes (No Subscriber/Like Requirement) */
           <YtPeaceLiveView
             userProfile={effectiveProfile}
+            hasChannel={Boolean(effectiveProfile.isCreator)}
             blockedCreatorIds={blockedCreatorIds}
             followsTick={followsTick}
             resetToListTick={liveResetTick}
             requestedFormat={liveRequestedFormat}
             launchModalTick={liveLaunchTick}
+            requestedRoomId={liveRequestedRoomId}
+            requestedRoomTick={liveRequestedRoomTick}
+            onRequireCreateChannel={() => requireAuthOrRun(() => setShowCreateChannelModal(true))}
             onDeductCoinsAndAwardBeans={(coins, isHost) =>
               handleSendPeaceGiftAmount(coins, isHost)
             }
@@ -3004,20 +3186,37 @@ export default function App() {
                   hostId,
                   hostName,
                   hostAvatar
-                ).then(() => setFollowsTick((t) => t + 1));
+                ).then((followed) => {
+                  recordLocalSubscriptionMeta(followed, hostId, hostName, hostAvatar);
+                  setFollowsTick((t) => t + 1);
+                });
               } else {
+                const current = isTargetFollowedLocally(hostId, hostName);
+                setTargetFollowedLocally(!current, hostId, hostName);
+                recordLocalSubscriptionMeta(!current, hostId, hostName, hostAvatar);
                 setFollowsTick((t) => t + 1);
               }
             }}
+            onShareRoom={(room) =>
+              setShareTarget({
+                title: room.title,
+                text: `Watch ${room.hostName} Live on Peaceverse24!`,
+                url: `${window.location.origin}/?tab=live`,
+                kind: 'live',
+              })
+            }
+            onUploadSoloAsVideo={() => openCreateOrUpload('video')}
           />
         ) : currentTab === 'profile' ? (
-          /* STUDIO PROFILE TAB: My Videos, Coins, Beans 60%, Withdraw, 18+ NID, Report/Block */
+          /* MY CHANNEL / STUDIO TAB: A-I Channel Hub */
           <YtStudioProfileView
             userProfile={effectiveProfile}
             isAuthenticated={Boolean(firebaseUser)}
             myPosts={userPosts}
+            liveRooms={liveRooms}
             initialTab={studioTab}
             blockedCreatorIds={blockedCreatorIds}
+            followsTick={followsTick}
             onBack={() => navigateToTab('home')}
             onWatchVideo={(p) => setWatchingVideoPost(p)}
             onOpenWallet={() => {
@@ -3038,10 +3237,28 @@ export default function App() {
               await saveUserWalletAndNidToFirestore({ nidVerification: nid });
             }}
             onUnblockCreator={handleToggleBlockCreator}
+            onBlockCreator={handleToggleBlockCreator}
             onOpenLegalTab={(tab) => setLegalModalTab(tab)}
             onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
+            onUpdatePost={handleUpdatePost}
             onPostCreated={handlePostCreated}
+            onOpenUploadModal={(kind) => openCreateOrUpload(kind)}
             onGoLive={() => navigateToTab('live')}
+            onGoLiveWithType={(liveType) => {
+              setLiveRequestedFormat(liveType);
+              setLiveLaunchTick((t) => t + 1);
+              navigateToTab('live');
+            }}
+            onShareChannel={(prof) =>
+              setShareTarget({
+                title: prof.channelName || prof.name,
+                text: `Check out @${prof.channelHandle || prof.username || prof.name} on Peaceverse24!`,
+                url: window.location.origin,
+                kind: 'channel',
+              })
+            }
+            onDeleteChannel={handleDeleteChannel}
+            onUploadSoloLive={() => openCreateOrUpload('video')}
             isAppInstalled={isPwaInstalled}
             onInstallApp={() => {
               void installApp(() => setShowInstallModal(true));
@@ -3049,9 +3266,10 @@ export default function App() {
             onLogout={handleLogout}
           />
         ) : (
-          /* HOME TAB: Public YouTube-Style Video Feed + Peace Shorts Shelf */
+          /* HOME TAB: Public YouTube-Style Video Feed + Peace Shorts Shelf + Live Discovery */
           <YtHomeFeed
             posts={youtubeFeedPosts}
+            liveRooms={liveRooms}
             isAuthenticated={Boolean(firebaseUser)}
             currentUserId={firebaseUser?.uid || effectiveProfile.id}
             currentUserName={effectiveProfile.name}
@@ -3069,9 +3287,14 @@ export default function App() {
               setActiveReelPostId(id || null);
               navigateToTab('shorts');
             }}
+            onOpenLiveRoom={(roomId) => {
+              setLiveRequestedRoomId(roomId);
+              setLiveRequestedRoomTick((t) => t + 1);
+              navigateToTab('live');
+            }}
             onToggleLike={(postId) => handleToggleReaction(postId, 'like')}
             onOpenComments={(p) => setWatchingVideoPost(p)}
-            onShare={handleNativeShareVideo}
+            onShare={handleOpenSharePostModal}
             onToggleSave={handleToggleSave}
             onOpenGift={(p) => requireAuthOrRun(() => setSelectedGiftPost(p))}
             onOpenReportBlock={(p) =>
@@ -3097,13 +3320,15 @@ export default function App() {
         )}
       </main>
 
-      {/* 3. 4-BUTTON Bottom Navigation: Home | + | Live | Profile */}
+      {/* 3. 5-BUTTON Bottom Navigation: Home | Shorts | + Upload | Live | My Channel */}
       {!isShortsTab && (
         <YtBottomNav
           activeTab={navActiveTab}
-          userAvatar={effectiveProfile.avatar}
-          userName={effectiveProfile.name}
+          liveRoomsCount={liveRooms.length}
+          userAvatar={effectiveProfile.channelAvatar || effectiveProfile.avatar}
+          userName={effectiveProfile.channelName || effectiveProfile.name}
           onSelectHome={() => navigateToTab('home')}
+          onSelectShorts={() => navigateToTab('shorts')}
           onOpenCreate={() => openCreateOrUpload('choose')}
           onSelectLive={() => {
             setLiveResetTick((t) => t + 1);
@@ -3116,7 +3341,7 @@ export default function App() {
         />
       )}
 
-      {/* 4. Easy Upload Modal (Video / Peace Short 15s-3m / Single Live / Group Live) */}
+      {/* 4. Easy Upload Modal (Video / Peace Short / 5 Live Modes) */}
       <YtUploadModal
         isOpen={showYtUpload}
         initialMode={ytUploadMode}
@@ -3125,7 +3350,10 @@ export default function App() {
         onPostCreated={async (newPost) => {
           await handlePostCreated(newPost);
           setShowYtUpload(false);
-          if (newPost.isShort || newPost.videoKind === 'reel') {
+          if (newPost.status === 'draft') {
+            setStudioTab('videos');
+            navigateToTab('profile');
+          } else if (newPost.isShort || newPost.videoKind === 'reel') {
             setActiveReelPostId(newPost.id);
             navigateToTab('shorts');
           } else {
@@ -3134,7 +3362,7 @@ export default function App() {
         }}
         onSelectGoLive={(mode) => {
           setShowYtUpload(false);
-          setLiveRequestedFormat(mode || 'solo');
+          setLiveRequestedFormat(mode || 'public');
           setLiveLaunchTick((t) => t + 1);
           navigateToTab('live');
         }}
@@ -3147,7 +3375,7 @@ export default function App() {
         onClose={() => setShowCreateChannelModal(false)}
         onSaveChannel={async (updated) => {
           await handleSaveChannelProfile(updated);
-          setAccountReactivatedToast(`Channel "${updated.name}" created! You can now upload videos.`);
+          setAccountReactivatedToast(`Channel "${updated.name}" created! You can now upload videos & Go Live.`);
           setTimeout(() => setAccountReactivatedToast(null), 4000);
         }}
         onSaveAndUpload={async (updated) => {
@@ -3157,7 +3385,7 @@ export default function App() {
         }}
       />
 
-      {/* 5. Full YouTube Watch Modal (16:9 Video / Bunny iframe / Subscribe / Like / Comment / Save / Share / Gift / Report) */}
+      {/* 5. Full YouTube Watch Modal (16:9 Video / Subscribe + Bell / Like / Comment / Save / Share / Gift / Report) */}
       <YtVideoWatchModal
         post={activeWatchingPost}
         onClose={() => setWatchingVideoPost(null)}
@@ -3183,8 +3411,11 @@ export default function App() {
         onToggleSubscribe={handleToggleSubscribeCreator}
         onToggleLike={(postId) => handleToggleReaction(postId, 'like')}
         onToggleSave={handleToggleSave}
-        onShare={handleNativeShareVideo}
+        onShare={handleOpenSharePostModal}
         onAddComment={handleAddComment}
+        onReplyComment={handleReplyComment}
+        onLikeComment={handleLikeComment}
+        onDeleteComment={handleDeleteComment}
         onOpenGift={(p) => requireAuthOrRun(() => setSelectedGiftPost(p))}
         onOpenReportBlock={(p) =>
           setReportTarget({
@@ -3257,12 +3488,28 @@ export default function App() {
           const isSelf =
             selectedGiftPost.authorId === userProfile.id ||
             selectedGiftPost.author.name === userProfile.name;
-          return handleSendPeaceGiftAmount(
+          const ok = handleSendPeaceGiftAmount(
             gift.coins,
             isSelf,
             selectedGiftPost.id,
             message
           );
+          if (ok) {
+            recordGiftHistoryEntry({
+              senderId: effectiveProfile.id || userProfile.id || 'guest',
+              senderName: effectiveProfile.name,
+              senderAvatar: effectiveProfile.avatar,
+              recipientId: selectedGiftPost.authorId || selectedGiftPost.author.name,
+              recipientName: selectedGiftPost.author.name,
+              giftId: gift.id,
+              giftName: gift.name,
+              giftIcon: gift.icon,
+              coins: gift.coins,
+              beans: calculateGiftSplit(gift.coins).hostBeans,
+              contextLabel: selectedGiftPost.contentBangla,
+            });
+          }
+          return ok;
         }}
         onOpenWallet={() => {
           setSelectedGiftPost(null);
@@ -3335,6 +3582,8 @@ export default function App() {
       {showInstallModal && (
         <PWAInstallModal onClose={() => setShowInstallModal(false)} />
       )}
+
+      <YtShareModal target={shareTarget} onClose={() => setShareTarget(null)} />
 
       <OfflineIndicator />
     </div>

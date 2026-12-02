@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, X, Coins, Tv, Plus, Download, Settings } from 'lucide-react';
+import { Search, X, Coins, Plus, Download, Settings } from 'lucide-react';
 import { Peaceverse24Logo } from './Peaceverse24Logo';
 import { UserProfile } from '../../types';
 
@@ -36,7 +36,6 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
   onLogoClick,
   onOpenWallet,
   onOpenSettings,
-  onOpenCreateChannel,
   onOpenUpload,
   onInstallApp,
 }) => {
@@ -78,21 +77,21 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
             </form>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setMobileSearchOpen(true)}
-                className="sm:hidden w-9 h-9 rounded-full flex items-center justify-center text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                className="sm:hidden w-8 h-8 rounded-full flex items-center justify-center text-zinc-700 hover:bg-zinc-100 cursor-pointer shrink-0"
                 aria-label="Search videos"
               >
-                <Search className="w-5 h-5" />
+                <Search className="w-4.5 h-4.5" />
               </button>
 
               {!isAppInstalled && onInstallApp && (
                 <button
                   type="button"
                   onClick={onInstallApp}
-                  className="w-9 h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#15803D] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[#15803D] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
                   aria-label="Install App"
                   title="Peaceverse24 অ্যাপ ইন্সটল করুন"
                 >
@@ -104,7 +103,7 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 <button
                   type="button"
                   onClick={onOpenWallet}
-                  className="h-9 px-2.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                   aria-label="Coins Wallet"
                 >
                   <Coins className="w-3.5 h-3.5 text-[#16A34A]" />
@@ -112,35 +111,26 @@ export const YtTopHeader: React.FC<YtTopHeaderProps> = ({
                 </button>
               )}
 
-              {isAuthenticated && (!hasChannel ? (
-                <button
-                  type="button"
-                  onClick={onOpenCreateChannel}
-                  className="h-9 px-3 sm:px-3.5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-xs"
-                >
-                  <Tv className="w-3.5 h-3.5" />
-                  <span className="whitespace-nowrap">Create Channel</span>
-                </button>
-              ) : (
+              {isAuthenticated && hasChannel && (
                 <button
                   type="button"
                   onClick={onOpenUpload}
-                  className="h-9 px-3 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Upload</span>
                 </button>
-              ))}
+              )}
 
               {onOpenSettings && (
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
                   aria-label="Settings"
                   title="Settings"
                 >
-                  <Settings className="w-5 h-5" />
+                  <Settings className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
                 </button>
               )}
             </div>

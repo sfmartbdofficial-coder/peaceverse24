@@ -1529,7 +1529,9 @@ function toPublicDirectoryUser(u: ServerDirectoryUser) {
 const FIRESTORE_DATABASE_ID =
   process.env.FIREBASE_DATABASE_ID?.trim() ||
   process.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
-  'ai-studio-peaceverse-d7a086ee-044c-4934-8539-89a03de39673';
+  (FIREBASE_PROJECT_ID_FOR_TOKEN === 'gen-lang-client-0936405543'
+    ? 'ai-studio-peaceverse-d7a086ee-044c-4934-8539-89a03de39673'
+    : '(default)');
 
 function parseFirestoreStringField(field: any): string {
   if (!field || typeof field !== 'object') return '';

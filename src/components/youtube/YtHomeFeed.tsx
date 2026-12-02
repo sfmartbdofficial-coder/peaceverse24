@@ -11,13 +11,14 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
-import { PostItem, SearchedUserProfile } from '../../types';
+import { PeaceLiveRoom, PostItem, SearchedUserProfile } from '../../types';
 import { YtVideoCard } from './YtVideoCard';
 import { isTargetFollowedLocally } from '../../lib/firebase';
 import { useResolvedMediaUrl } from '../../lib/mediaStorage';
 
 interface YtHomeFeedProps {
   posts: PostItem[];
+  liveRooms?: PeaceLiveRoom[];
   isAuthenticated?: boolean;
   currentUserId?: string;
   currentUserName?: string;
@@ -30,6 +31,7 @@ interface YtHomeFeedProps {
   onToggleSubscribe: (post: PostItem) => void;
   onWatchVideo: (post: PostItem) => void;
   onOpenShortsAt: (postId?: string) => void;
+  onOpenLiveRoom?: (roomId: string) => void;
   onToggleLike: (postId: string) => void;
   onOpenComments: (post: PostItem) => void;
   onShare: (post: PostItem) => void;
@@ -108,6 +110,7 @@ const ShortShelfCard: React.FC<{
 
 export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   posts,
+  liveRooms = [],
   isAuthenticated = false,
   currentUserId,
   currentUserName,
@@ -120,6 +123,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onToggleSubscribe,
   onWatchVideo,
   onOpenShortsAt,
+  onOpenLiveRoom,
   onToggleLike,
   onOpenComments,
   onShare,
@@ -138,11 +142,37 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   const blockedSet = useMemo(() => new Set(blockedCreatorIds), [blockedCreatorIds]);
   const isSearchActive = searchQuery.trim().length > 0;
 
+  const visibleLiveRooms = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return liveRooms.filter((r) => {
+      if (r.isPrivateSolo || r.liveType === 'solo') return false;
+      if (blockedSet.has(r.hostId) || blockedSet.has(r.hostName)) return false;
+      if (selectedCategory !== 'All') {
+        const key = selectedCategory.toLowerCase();
+        const hay = `${r.category || ''} ${r.title || ''}`.toLowerCase();
+        if (!hay.includes(key)) return false;
+      }
+      if (q) {
+        const hay = `${r.title || ''} ${r.hostName || ''} ${r.category || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [liveRooms, blockedSet, selectedCategory, searchQuery]);
+
   const unblockedVideoPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
     const matchesFilters = (p: PostItem, checkText: boolean) => {
-      if (p.status === 'blocked' || p.status === 'rejected') return false;
+      if (p.status === 'blocked' || p.status === 'rejected' || p.status === 'draft') return false;
+      const isOwnPost =
+        Boolean(currentUserId && p.authorId && p.authorId === currentUserId) ||
+        Boolean(
+          isAuthenticated &&
+            currentUserName &&
+            p.author?.name?.trim().toLowerCase() === currentUserName.trim().toLowerCase()
+        );
+      if ((p.privacy === 'private' || p.isPublic === false) && !isOwnPost) return false;
       const authorKey = p.authorId || p.author.name;
       if (blockedSet.has(authorKey) || blockedSet.has(p.author.name)) return false;
 
@@ -154,7 +184,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
       }
 
       if (checkText && q) {
-        const hay = `${p.contentBangla || ''} ${p.author.name} ${p.category || ''} ${(p.hashtags || []).join(' ')}`.toLowerCase();
+        const hay = `${p.contentBangla || ''} ${p.description || ''} ${p.author.name} ${p.category || ''} ${(p.hashtags || []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -389,9 +419,67 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         </section>
       )}
 
+      {/* Live Now Strip (Mixed into Home Feed & Search Results) */}
+      {visibleLiveRooms.length > 0 && (
+        <section className="px-3 sm:px-5 pt-4 pb-2 border-b border-zinc-200/80">
+          <div className="flex items-center justify-between mb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg bg-[#DC2626] text-white flex items-center justify-center">
+                <Radio className="w-4 h-4 animate-pulse" />
+              </span>
+              <h2 className="text-base font-extrabold text-zinc-950 tracking-tight">
+                Live Now
+              </h2>
+            </div>
+            {onOpenLive && (
+              <button
+                type="button"
+                onClick={onOpenLive}
+                className="text-xs font-bold text-[#DC2626] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+              >
+                <span>All Lives</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-2">
+            {visibleLiveRooms.slice(0, 8).map((room) => (
+              <button
+                key={room.id}
+                type="button"
+                onClick={() => (onOpenLiveRoom ? onOpenLiveRoom(room.id) : onOpenLive?.())}
+                className="w-[240px] sm:w-[270px] rounded-2xl overflow-hidden bg-zinc-950 text-white border border-zinc-200 shrink-0 text-left group cursor-pointer shadow-xs"
+              >
+                <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
+                  <img
+                    src={room.coverImage || room.hostAvatar || '/icon-192.png'}
+                    alt={room.title}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    loading="lazy"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#DC2626] text-white text-[10px] font-extrabold inline-flex items-center gap-1">
+                    <Radio className="w-3 h-3 animate-pulse" />
+                    <span>LIVE</span>
+                  </span>
+                  <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold">
+                    {room.viewersCount.toLocaleString()} watching
+                  </span>
+                  <div className="absolute bottom-2 inset-x-2.5">
+                    <p className="text-xs font-extrabold text-white line-clamp-1">{room.title}</p>
+                    <p className="text-[10px] text-zinc-300 truncate">{room.hostName}</p>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Main Vertical YouTube Video & Posts Feed */}
       {mainVideos.length === 0 ? (
-        isSearchActive && visibleSearchedUsers.length > 0 ? null : (
+        isSearchActive && (visibleSearchedUsers.length > 0 || visibleLiveRooms.length > 0) ? null : (
           <div className="px-4 py-16 text-center max-w-md mx-auto space-y-3">
             <div className="w-14 h-14 rounded-2xl bg-zinc-100 text-zinc-500 flex items-center justify-center mx-auto">
               <SearchX className="w-7 h-7" />

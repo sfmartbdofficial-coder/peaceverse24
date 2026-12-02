@@ -18,7 +18,7 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { BackgroundMusicTrack, PostItem, UserProfile } from '../../types';
+import { BackgroundMusicTrack, PeaceLiveType, PostItem, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
 import { sanitizeInput } from '../../utils/security';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
@@ -30,7 +30,7 @@ interface YtUploadModalProps {
   userProfile: UserProfile;
   onClose: () => void;
   onPostCreated: (post: PostItem) => Promise<void> | void;
-  onSelectGoLive: (mode?: 'solo' | 'group') => void;
+  onSelectGoLive: (mode?: PeaceLiveType) => void;
 }
 
 const CATEGORY_MAP: Record<string, PostItem['category']> = {
@@ -79,6 +79,10 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
 }) => {
   const [step, setStep] = useState<'choose' | 'video' | 'short'>(initialMode);
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [visibility, setVisibility] = useState<'public' | 'private' | 'draft'>(
+    userProfile.defaultVideoPrivacy === 'private' ? 'private' : 'public'
+  );
   const [hashtagsText, setHashtagsText] = useState('#Peaceverse24 #Halal');
   const [category, setCategory] = useState('Lectures');
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -251,20 +255,24 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         ? { ...selectedMusic, volume: musicVolume, copyrightSafe: true, source: 'Jamendo Music' }
         : undefined;
 
+      const isDraft = visibility === 'draft';
+      const postPrivacy: 'public' | 'private' = visibility === 'private' ? 'private' : 'public';
+
       const newPost: PostItem = {
         id: `pv-vid-${Date.now()}`,
         authorId: userProfile.id,
         author: {
-          name: userProfile.name,
-          avatar: userProfile.avatar,
+          name: userProfile.channelName || userProfile.name,
+          avatar: userProfile.channelAvatar || userProfile.avatar,
           verified: userProfile.verified ?? true,
           subtitle: `${category} · Peaceverse24`,
         },
-        timeAgo: 'Just now',
-        isPublic: true,
-        privacy: 'public',
-        status: 'approved',
+        timeAgo: isDraft ? 'Draft' : 'Just now',
+        isPublic: !isDraft && postPrivacy === 'public',
+        privacy: postPrivacy,
+        status: isDraft ? 'draft' : 'approved',
         contentBangla: cleanTitle,
+        description: description.trim() ? sanitizeInput(description.trim(), 600) : undefined,
         mediaType: mediaKind,
         mediaUrl: uploadedVideoUrl,
         thumbnailUrl: uploadedThumbUrl || (mediaKind === 'image' ? uploadedVideoUrl : undefined),
@@ -302,6 +310,8 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
       setProgress(100);
       stopMusicPreview();
       setTitle('');
+      setDescription('');
+      setVisibility(userProfile.defaultVideoPrivacy === 'private' ? 'private' : 'public');
       setVideoFile(null);
       setMediaKind('video');
       setVideoPreviewUrl('');
@@ -400,36 +410,17 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
               type="button"
               onClick={() => {
                 onClose();
-                onSelectGoLive('solo');
-              }}
-              className="w-full p-4 rounded-2xl border border-red-200 bg-red-50/50 hover:bg-red-50 flex items-center gap-4 text-left transition-all cursor-pointer"
-            >
-              <span className="w-12 h-12 rounded-2xl bg-[#DC2626] text-white flex items-center justify-center shrink-0">
-                <Radio className="w-6 h-6" />
-              </span>
-              <div>
-                <p className="text-sm font-extrabold text-zinc-950">Single Live (একক লাইভ)</p>
-                <p className="text-xs text-zinc-600 mt-0.5">
-                  এককভাবে লাইভ করুন · Live Chat, Likes &amp; Coin Gifts
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onSelectGoLive('group');
+                onSelectGoLive('public');
               }}
               className="w-full p-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50 flex items-center gap-4 text-left transition-all cursor-pointer"
             >
-              <span className="w-12 h-12 rounded-2xl bg-[#16A34A] text-white flex items-center justify-center shrink-0">
-                <Users className="w-6 h-6" />
+              <span className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#DC2626] to-[#16A34A] text-white flex items-center justify-center shrink-0">
+                <Radio className="w-6 h-6" />
               </span>
               <div>
-                <p className="text-sm font-extrabold text-zinc-950">Group Live (৬ জন গ্রুপ লাইভ)</p>
+                <p className="text-sm font-extrabold text-zinc-950">Go Live (5 Live Options)</p>
                 <p className="text-xs text-zinc-600 mt-0.5">
-                  ৫–৬ জন একসাথে ভিডিও + অডিও · Coin Gifts &amp; PK Battle
+                  Solo Live · Public Live · Private Live · Group Live · Battle Live
                 </p>
               </div>
             </button>
@@ -594,7 +585,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
 
                 {/* Title */}
                 <div>
-                  <label className="block text-xs font-bold text-zinc-700 mb-1">Video Title</label>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Title</label>
                   <input
                     type="text"
                     required
@@ -606,8 +597,23 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                   />
                 </div>
 
-                {/* Hashtags & Category */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Description */}
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">
+                    Description (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Add details about your video or short..."
+                    maxLength={600}
+                    className="w-full p-3 rounded-xl border border-zinc-200 text-xs text-zinc-950 focus:outline-none focus:border-[#16A34A]"
+                  />
+                </div>
+
+                {/* Hashtags, Category & Visibility */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-zinc-700 mb-1">Hashtags</label>
                     <input
@@ -631,6 +637,21 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                           {c}
                         </option>
                       ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-700 mb-1">Visibility</label>
+                    <select
+                      value={visibility}
+                      onChange={(e) =>
+                        setVisibility(e.target.value as 'public' | 'private' | 'draft')
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-900 bg-white focus:outline-none focus:border-[#16A34A]"
+                    >
+                      <option value="public">Public (Everyone)</option>
+                      <option value="private">Private (Only Me)</option>
+                      <option value="draft">Save as Draft</option>
                     </select>
                   </div>
                 </div>

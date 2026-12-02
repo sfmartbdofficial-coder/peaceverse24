@@ -78,17 +78,23 @@ import {
 emitApiKeyEnvWarning();
 detectAndBlockExposedUrlKeys();
 
-// API keys loaded strictly from process.env.API_KEY / Vercel Environment Variables (never hardcoded)
+// API keys loaded strictly from environment variables (never hardcoded)
+const resolvedProjectId =
+  import.meta.env.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0936405543';
+const resolvedDatabaseId =
+  import.meta.env.VITE_FIREBASE_DATABASE_ID ||
+  (resolvedProjectId === 'gen-lang-client-0936405543'
+    ? 'ai-studio-peaceverse-d7a086ee-044c-4934-8539-89a03de39673'
+    : '(default)');
+
 const resolvedFirebaseConfig = {
-  apiKey: getEnvApiKey() || process.env.API_KEY || '',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || getEnvApiKey() || process.env.API_KEY || '',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'gen-lang-client-0936405543.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0936405543',
+  projectId: resolvedProjectId,
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'gen-lang-client-0936405543.firebasestorage.app',
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '499589609756',
   appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:499589609756:web:6b0e982f903121c07562d9',
-  firestoreDatabaseId:
-    import.meta.env.VITE_FIREBASE_DATABASE_ID ||
-    'ai-studio-peaceverse-d7a086ee-044c-4934-8539-89a03de39673',
+  firestoreDatabaseId: resolvedDatabaseId,
 };
 
 // Initialize Firebase App
@@ -110,19 +116,23 @@ export const firebaseAppCheck = (() => {
   }
 })();
 
-// Initialize Firestore with specific database ID and auto-long-polling for reliable iframe/mobile connections
+// Initialize Firestore with specific database ID (omitting for '(default)') and auto-long-polling
 export const db = (() => {
+  const settings = {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
+  };
+  const customDbId =
+    resolvedFirebaseConfig.firestoreDatabaseId &&
+    resolvedFirebaseConfig.firestoreDatabaseId !== '(default)'
+      ? resolvedFirebaseConfig.firestoreDatabaseId
+      : undefined;
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalAutoDetectLongPolling: true,
-        ignoreUndefinedProperties: true,
-      },
-      resolvedFirebaseConfig.firestoreDatabaseId
-    );
+    return customDbId
+      ? initializeFirestore(app, settings, customDbId)
+      : initializeFirestore(app, settings);
   } catch {
-    return getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
+    return customDbId ? getFirestore(app, customDbId) : getFirestore(app);
   }
 })();
 
@@ -2017,11 +2027,25 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
         relationship: sanitizeInput(profile.relationship || ''),
         website: sanitizeInput(profile.website || ''),
         thoughtBubble: sanitizeInput(profile.thoughtBubble || ''),
+        phone: sanitizeInput(profile.phone || ''),
         whatsapp: sanitizeInput(profile.whatsapp || ''),
         imo: sanitizeInput(profile.imo || ''),
         viber: sanitizeInput(profile.viber || ''),
         messengerLink: sanitizeInput(profile.messengerLink || ''),
         contactPrivacy: profile.contactPrivacy || 'public',
+        isCreator: Boolean(profile.isCreator),
+        ...(profile.channelName ? { channelName: sanitizeInput(profile.channelName, 80) } : {}),
+        ...(profile.channelHandle ? { channelHandle: sanitizeInput(profile.channelHandle, 40) } : {}),
+        ...(profile.channelAvatar ? { channelAvatar: profile.channelAvatar } : {}),
+        ...(profile.channelBanner ? { channelBanner: profile.channelBanner } : {}),
+        ...(typeof profile.channelCommentsEnabled === 'boolean'
+          ? { channelCommentsEnabled: profile.channelCommentsEnabled }
+          : {}),
+        ...(profile.defaultVideoPrivacy
+          ? { defaultVideoPrivacy: profile.defaultVideoPrivacy }
+          : {}),
+        ...(profile.channelPasswordSet ? { channelPasswordSet: true } : {}),
+        ...(profile.channelPasswordHash ? { channelPasswordHash: profile.channelPasswordHash } : {}),
         hobbies: Array.isArray(profile.hobbies) ? profile.hobbies.map((h) => sanitizeInput(String(h))) : [],
         ...(typeof profile.goldenCoins === 'number' ? { goldenCoins: profile.goldenCoins } : {}),
         ...(typeof profile.earnedCoins === 'number' ? { earnedCoins: profile.earnedCoins } : {}),
@@ -2132,6 +2156,7 @@ export async function fetchUserProfileFromFirestore(
       relationship: data.relationship,
       website: data.website,
       thoughtBubble: data.thoughtBubble,
+      phone: data.phone,
       whatsapp: data.whatsapp,
       imo: data.imo,
       viber: data.viber,
@@ -2140,6 +2165,15 @@ export async function fetchUserProfileFromFirestore(
       friendsCount: typeof data.friendsCount === 'number' ? data.friendsCount : 0,
       hobbies: Array.isArray(data.hobbies) ? data.hobbies : undefined,
       isCreator: data.isCreator === true,
+      channelName: data.channelName ? String(data.channelName) : undefined,
+      channelHandle: data.channelHandle ? String(data.channelHandle) : undefined,
+      channelAvatar: data.channelAvatar ? String(data.channelAvatar) : undefined,
+      channelBanner: data.channelBanner ? String(data.channelBanner) : undefined,
+      channelCommentsEnabled:
+        typeof data.channelCommentsEnabled === 'boolean' ? data.channelCommentsEnabled : true,
+      defaultVideoPrivacy:
+        data.defaultVideoPrivacy === 'private' ? 'private' : 'public',
+      channelPasswordSet: data.channelPasswordSet === true,
       emailOtpVerified: data.emailOtpVerified === true,
       updatedAtMillis: typeof data.updatedAtMillis === 'number' ? data.updatedAtMillis : undefined,
       accountStatus:

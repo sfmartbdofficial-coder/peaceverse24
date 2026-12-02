@@ -18,12 +18,14 @@ export type FacebookMainTab =
 
 export interface PostComment {
   id: string;
+  authorId?: string;
   author: string;
   avatar: string;
   text: string;
   timeAgo: string;
   likes: number;
   isLiked?: boolean;
+  replies?: PostComment[];
 }
 
 export interface PostItem {
@@ -37,12 +39,13 @@ export interface PostItem {
   timeAgo: string;
   isPublic: boolean;
   privacy?: 'public' | 'friends' | 'private';
-  status?: 'approved' | 'blocked' | 'rejected';
+  status?: 'approved' | 'blocked' | 'rejected' | 'draft';
   moderationReason?: string;
   appealStatus?: 'none' | 'pending' | 'resolved';
   authorId?: string;
   authorConnectionMode?: 'friend' | 'add_friend' | 'follow_only';
   contentBangla: string;
+  description?: string;
   arabicVerse?: string;
   translation?: string;
   reference?: string;
@@ -257,6 +260,15 @@ export interface UserProfile {
   hometown?: string;
   relationship?: string;
   website?: string;
+  phone?: string;
+  channelName?: string;
+  channelHandle?: string;
+  channelAvatar?: string;
+  channelBanner?: string;
+  channelCommentsEnabled?: boolean;
+  defaultVideoPrivacy?: 'public' | 'private';
+  channelPasswordSet?: boolean;
+  channelPasswordHash?: string;
   whatsapp?: string;
   imo?: string;
   viber?: string;
@@ -433,6 +445,8 @@ export interface PeaceLivePkBattle {
   challengerAvatar?: string;
 }
 
+export type PeaceLiveType = 'solo' | 'public' | 'private' | 'group' | 'battle';
+
 export interface PeaceLiveRoom {
   id: string;
   title: string;
@@ -444,6 +458,13 @@ export interface PeaceLiveRoom {
   isLive: boolean;
   status?: 'live' | 'ended';
   roomFormat?: 'solo' | 'group';
+  liveType?: PeaceLiveType;
+  isPrivateSolo?: boolean;
+  subscribersOnly?: boolean;
+  invitedCreators?: string[];
+  recordedVideoUrl?: string;
+  savedDraftId?: string;
+  likesCount?: number;
   viewersCount: number;
   totalBeans: number;
   seats: PeaceLiveSeat[];
@@ -451,6 +472,7 @@ export interface PeaceLiveRoom {
   zegoRoomId?: string;
   createdAtMillis: number;
   startedAtMillis?: number;
+  endedAtMillis?: number;
 }
 
 export interface ContentReportRecord {

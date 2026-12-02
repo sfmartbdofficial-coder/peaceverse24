@@ -7,9 +7,7 @@ import {
   Gift,
   Check,
   UserPlus,
-  Send,
   Flag,
-  MessageCircle,
   Play,
   Pause,
   Trash2,
@@ -17,9 +15,18 @@ import {
   Volume2,
   VolumeX,
   ShieldCheck,
+  Bell,
+  BellOff,
+  BellRing,
 } from 'lucide-react';
 import { PostItem, UserProfile } from '../../types';
 import { useResolvedMediaUrl, useAttachVideoSrc, isBunnyEmbedUrl } from '../../lib/mediaStorage';
+import {
+  BellNotificationPref,
+  getChannelBellPref,
+  setChannelBellPref,
+} from '../../lib/channelExtras';
+import { YtCommentsPanel } from './YtCommentsPanel';
 
 interface YtVideoWatchModalProps {
   post: PostItem | null;
@@ -32,6 +39,9 @@ interface YtVideoWatchModalProps {
   onToggleSave: (postId: string) => void;
   onShare: (post: PostItem) => void;
   onAddComment: (postId: string, text: string) => void;
+  onReplyComment?: (postId: string, parentCommentId: string, text: string) => void;
+  onLikeComment?: (postId: string, commentId: string) => void;
+  onDeleteComment?: (postId: string, commentId: string) => void;
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
   onDeleteVideo?: (post: PostItem) => void;
@@ -48,13 +58,20 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   onToggleSave,
   onShare,
   onAddComment,
+  onReplyComment,
+  onLikeComment,
+  onDeleteComment,
   onOpenGift,
   onOpenReportBlock,
   onDeleteVideo,
 }) => {
-  const [commentText, setCommentText] = useState('');
   const [bgMusicMuted, setBgMusicMuted] = useState(false);
   const [bgMusicPlaying, setBgMusicPlaying] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const targetChannelKey = post?.authorId || post?.author.name || '';
+  const [bellPref, setBellPref] = useState<BellNotificationPref>(() =>
+    targetChannelKey ? getChannelBellPref(targetChannelKey) : 'all'
+  );
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const bgAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -68,6 +85,13 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
     videoRef,
     !isBunny && post?.mediaType === 'video' && !post?.youtubeId ? resolvedMedia : undefined
   );
+
+  React.useEffect(() => {
+    setBellOpen(false);
+    if (targetChannelKey) {
+      setBellPref(getChannelBellPref(targetChannelKey));
+    }
+  }, [post?.id, targetChannelKey]);
 
   React.useEffect(() => {
     setBgMusicMuted(false);
@@ -110,13 +134,14 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
 
   const isLiked = Boolean(post.userReaction);
   const likesCount = post.reactions?.total ?? 0;
+  const commentsEnabled = isOwnVideo ? userProfile.channelCommentsEnabled !== false : true;
 
-  const handleCommentSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = commentText.trim();
-    if (!clean) return;
-    onAddComment(post.id, clean);
-    setCommentText('');
+  const handleBellChange = (pref: BellNotificationPref) => {
+    setBellPref(pref);
+    if (targetChannelKey) {
+      setChannelBellPref(targetChannelKey, pref);
+    }
+    setBellOpen(false);
   };
 
   return (
@@ -220,7 +245,11 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
               <p className="text-xs text-zinc-500 mt-1">
                 {(post.viewsCount || 1).toLocaleString()} views · {post.timeAgo}
                 {post.category ? ` · ${post.category}` : ''}
+                {post.privacy === 'private' ? ' · Private' : ''}
               </p>
+              {post.description && (
+                <p className="text-xs text-zinc-700 mt-1.5 leading-relaxed">{post.description}</p>
+              )}
               {post.hashtags && post.hashtags.length > 0 && (
                 <p className="text-xs font-semibold text-[#16A34A] mt-1">
                   {post.hashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ')}
@@ -286,7 +315,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
               )}
             </div>
 
-            {/* Channel Row */}
+            {/* Channel Row + Subscribe + Bell Notification Selector */}
             <div className="flex items-center justify-between gap-3 py-2 border-y border-zinc-200">
               <div className="flex items-center gap-3 min-w-0">
                 <img
@@ -304,36 +333,83 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onToggleSubscribe(post)}
-                className={`h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
-                  isSubscribed
-                    ? 'bg-zinc-200 text-zinc-800 hover:bg-zinc-300'
-                    : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
-                }`}
-              >
-                {isSubscribed ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    <span>Subscribed</span>
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-4 h-4" />
-                    <span>Subscribe</span>
-                  </>
+              <div className="flex items-center gap-1.5 relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onToggleSubscribe(post)}
+                  className={`h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    isSubscribed
+                      ? 'bg-zinc-200 text-zinc-800 hover:bg-zinc-300'
+                      : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
+                  }`}
+                >
+                  {isSubscribed ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Subscribed</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4" />
+                      <span>Subscribe</span>
+                    </>
+                  )}
+                </button>
+
+                {isSubscribed && (
+                  <button
+                    type="button"
+                    onClick={() => setBellOpen((v) => !v)}
+                    aria-label="Notification preference"
+                    className="w-9 h-9 rounded-full bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center text-zinc-800 cursor-pointer"
+                  >
+                    {bellPref === 'none' ? (
+                      <BellOff className="w-4 h-4 text-zinc-500" />
+                    ) : bellPref === 'all' ? (
+                      <BellRing className="w-4 h-4 text-[#16A34A]" />
+                    ) : (
+                      <Bell className="w-4 h-4 text-zinc-800" />
+                    )}
+                  </button>
                 )}
-              </button>
+
+                {isSubscribed && bellOpen && (
+                  <div className="absolute right-0 top-11 z-30 w-44 bg-white border border-zinc-200 rounded-2xl shadow-xl py-1 text-xs">
+                    {(
+                      [
+                        { id: 'all', label: 'All Notifications' },
+                        { id: 'personalized', label: 'Personalized' },
+                        { id: 'none', label: 'None (Muted)' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleBellChange(opt.id)}
+                        className={`w-full px-3.5 py-2 text-left font-bold flex items-center justify-between cursor-pointer ${
+                          bellPref === opt.id
+                            ? 'bg-emerald-50 text-[#16A34A]'
+                            : 'text-zinc-800 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {bellPref === opt.id && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Action Pills */}
+            {/* Action Pills (No condition on Like!) */}
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
               <button
                 type="button"
                 onClick={() => onToggleLike(post.id)}
                 className={`h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                  isLiked ? 'bg-red-50 text-[#DC2626] border border-red-200' : 'bg-zinc-100 text-zinc-800'
+                  isLiked
+                    ? 'bg-red-50 text-[#DC2626] border border-red-200'
+                    : 'bg-zinc-100 text-zinc-800'
                 }`}
               >
                 <ThumbsUp className={`w-4 h-4 ${isLiked ? 'fill-[#DC2626]' : ''}`} />
@@ -353,11 +429,13 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                 type="button"
                 onClick={() => onToggleSave(post.id)}
                 className={`h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                  post.isSaved ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200' : 'bg-zinc-100 text-zinc-800'
+                  post.isSaved
+                    ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200'
+                    : 'bg-zinc-100 text-zinc-800'
                 }`}
               >
                 <Bookmark className={`w-4 h-4 ${post.isSaved ? 'fill-[#16A34A]' : ''}`} />
-                <span>{post.isSaved ? 'Saved' : 'Save'}</span>
+                <span>{post.isSaved ? 'Saved' : 'Watch Later'}</span>
               </button>
 
               <button
@@ -390,60 +468,25 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
               )}
             </div>
 
-            {/* Comments Section */}
-            <div className="pt-2 space-y-3">
-              <div className="flex items-center gap-2 text-sm font-extrabold text-zinc-950">
-                <MessageCircle className="w-4 h-4 text-[#16A34A]" />
-                <span>Comments ({post.comments?.length || 0})</span>
-              </div>
-
-              <form onSubmit={handleCommentSubmit} className="flex items-center gap-2">
-                <img
-                  src={userProfile.avatar}
-                  alt={userProfile.name}
-                  className="w-8 h-8 rounded-full object-cover shrink-0"
-                />
-                <input
-                  type="text"
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Write a peaceful comment..."
-                  className="flex-1 h-10 px-3.5 rounded-full bg-zinc-100 border border-zinc-200 text-xs text-zinc-900 placeholder:text-zinc-500 focus:outline-none focus:border-[#16A34A] focus:bg-white"
-                />
-                <button
-                  type="submit"
-                  disabled={!commentText.trim()}
-                  className="w-10 h-10 rounded-full bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-40 text-white flex items-center justify-center cursor-pointer shrink-0"
-                  aria-label="Post comment"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
-
-              <div className="space-y-3 pt-1">
-                {(post.comments || []).length === 0 ? (
-                  <p className="text-xs text-zinc-500 py-2">
-                    Be the first to share a peaceful comment.
-                  </p>
-                ) : (
-                  (post.comments || []).map((c) => (
-                    <div key={c.id} className="flex items-start gap-2.5">
-                      <img
-                        src={c.avatar}
-                        alt={c.author}
-                        className="w-8 h-8 rounded-full object-cover shrink-0 mt-0.5"
-                      />
-                      <div className="flex-1 bg-zinc-50 border border-zinc-200/80 rounded-2xl px-3 py-2">
-                        <p className="text-xs font-bold text-zinc-900">
-                          {c.author} <span className="font-normal text-zinc-400">· {c.timeAgo}</span>
-                        </p>
-                        <p className="text-xs text-zinc-800 mt-0.5 leading-relaxed">{c.text}</p>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            {/* Full Comments Panel: Comment, Reply, Like Comment, Delete Comment */}
+            <YtCommentsPanel
+              comments={post.comments || []}
+              userProfile={userProfile}
+              commentsEnabled={commentsEnabled}
+              isContentOwner={isOwnVideo}
+              onAddComment={(text) => onAddComment(post.id, text)}
+              onReplyComment={
+                onReplyComment
+                  ? (parentId, text) => onReplyComment(post.id, parentId, text)
+                  : undefined
+              }
+              onLikeComment={
+                onLikeComment ? (commentId) => onLikeComment(post.id, commentId) : undefined
+              }
+              onDeleteComment={
+                onDeleteComment ? (commentId) => onDeleteComment(post.id, commentId) : undefined
+              }
+            />
           </div>
         </div>
       </div>

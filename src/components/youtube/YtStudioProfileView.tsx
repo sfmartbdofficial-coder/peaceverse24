@@ -27,13 +27,53 @@ import {
   Volume2,
   BarChart3,
   Eye,
+  EyeOff,
   Heart,
   MessageCircle,
   LayoutDashboard,
+  Phone,
+  Tv,
+  Share2,
+  Bell,
+  BellRing,
+  BellOff,
+  Lock,
+  Globe,
+  Users,
+  Swords,
+  UserPlus,
+  UserCheck,
+  Film,
+  Gift,
+  Sliders,
+  Check,
+  X,
 } from 'lucide-react';
-import { BackgroundMusicTrack, PostItem, UserProfile, NidVerificationData } from '../../types';
+import {
+  BackgroundMusicTrack,
+  PostItem,
+  UserProfile,
+  NidVerificationData,
+  PeaceLiveRoom,
+  PeaceLiveType,
+} from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
-import { submitContentReportToFirestore } from '../../lib/firebase';
+import { submitContentReportToFirestore, toggleFollowUser } from '../../lib/firebase';
+import {
+  BellNotificationPref,
+  ChannelGiftRecord,
+  ChannelSubscriberEntry,
+  LiveHistoryItem,
+  SubscribedChannelEntry,
+  fetchMySubscribersFromFirestore,
+  fetchMySubscriptionsFromFirestore,
+  getChannelBellPref,
+  getGiftHistoryList,
+  getLiveHistoryList,
+  recordLocalSubscriptionMeta,
+  setChannelBellPref,
+  updateLiveHistorySoloState,
+} from '../../lib/channelExtras';
 import { useLanguage } from '../../context/LanguageContext';
 import { sanitizeInput } from '../../utils/security';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
@@ -45,8 +85,10 @@ interface YtStudioProfileViewProps {
   userProfile: UserProfile;
   isAuthenticated?: boolean;
   myPosts: PostItem[];
+  liveRooms?: PeaceLiveRoom[];
   initialTab?: StudioTab;
   blockedCreatorIds: string[];
+  followsTick?: number;
   onBack: () => void;
   onWatchVideo: (post: PostItem) => void;
   onOpenWallet: () => void;
@@ -56,10 +98,17 @@ interface YtStudioProfileViewProps {
   onUpdateChannel?: (updated: UserProfile) => Promise<void> | void;
   onSaveNidVerification: (nid: NidVerificationData) => Promise<void> | void;
   onUnblockCreator: (creatorId: string) => void;
+  onBlockCreator?: (creatorId: string) => void;
   onOpenLegalTab?: (tab: 'privacy' | 'terms' | 'guidelines') => void;
   onDeleteVideo?: (post: PostItem) => void;
+  onUpdatePost?: (postId: string, patch: Partial<PostItem>) => void;
   onPostCreated?: (post: PostItem) => Promise<void> | void;
+  onOpenUploadModal?: (kind: 'video' | 'short') => void;
   onGoLive?: () => void;
+  onGoLiveWithType?: (type: PeaceLiveType) => void;
+  onShareChannel?: (profile: UserProfile) => void;
+  onDeleteChannel?: () => Promise<void> | void;
+  onUploadSoloLive?: (item: LiveHistoryItem) => void;
   onInstallApp?: () => void;
   isAppInstalled?: boolean;
   onLogout: () => void;
@@ -106,6 +155,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   myPosts,
   initialTab = 'videos',
   blockedCreatorIds,
+  followsTick = 0,
   onBack,
   onWatchVideo,
   onOpenWallet,
@@ -115,10 +165,17 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   onUpdateChannel,
   onSaveNidVerification,
   onUnblockCreator,
+  onBlockCreator,
   onOpenLegalTab,
   onDeleteVideo,
+  onUpdatePost,
   onPostCreated,
+  onOpenUploadModal,
   onGoLive,
+  onGoLiveWithType,
+  onShareChannel,
+  onDeleteChannel,
+  onUploadSoloLive,
   onInstallApp,
   isAppInstalled = false,
   onLogout,
@@ -126,8 +183,46 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const { currentLang, setLanguage } = useLanguage();
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
   const [showStudioAnalytics, setShowStudioAnalytics] = useState(false);
+  const isVerified = userProfile.nidVerification?.status === 'verified';
+  const hasChannel = isAuthenticated && Boolean(userProfile.isCreator);
 
-  // Edit Channel state (YouTube-style: ONLY Email ID + Your Channel, NO Pages)
+  const [channelViewOpen, setChannelViewOpen] = useState<boolean>(
+    () => Boolean(isAuthenticated && userProfile.isCreator && initialTab !== 'settings' && initialTab !== 'nid')
+  );
+  const [channelSectionTab, setChannelSectionTab] = useState<
+    'videos' | 'shorts' | 'lives' | 'uploads' | 'subscribers' | 'gifts' | 'settings'
+  >('videos');
+  const [uploadsFilter, setUploadsFilter] = useState<'published' | 'private' | 'draft'>('published');
+  const [channelSort, setChannelSort] = useState<'latest' | 'popular'>('latest');
+  const [channelAnalyticsOpen, setChannelAnalyticsOpen] = useState(false);
+  const [showLiveOptionsSheet, setShowLiveOptionsSheet] = useState(false);
+
+  // Viewer preview Subscribe + Bell Notification state
+  const [previewBell, setPreviewBell] = useState<BellNotificationPref>(() =>
+    getChannelBellPref(userProfile.id || 'self')
+  );
+  const [previewBellMenuOpen, setPreviewBellMenuOpen] = useState(false);
+
+  // Inline Edit Post state
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editingPostTitle, setEditingPostTitle] = useState('');
+  const [editingPostDesc, setEditingPostDesc] = useState('');
+
+  // Subscribers, Subscriptions, Gifts, Live History state
+  const [mySubscribers, setMySubscribers] = useState<ChannelSubscriberEntry[]>([]);
+  const [mySubscriptions, setMySubscriptions] = useState<SubscribedChannelEntry[]>([]);
+  const [liveHistory, setLiveHistory] = useState<LiveHistoryItem[]>(() =>
+    getLiveHistoryList(userProfile.id)
+  );
+  const [giftHistory, setGiftHistory] = useState<ChannelGiftRecord[]>(() => getGiftHistoryList());
+  const [subsLoading, setSubsLoading] = useState(false);
+
+  // Channel Settings: Block User & Delete Channel confirmation
+  const [blockUserInput, setBlockUserInput] = useState('');
+  const [showDeleteChannelConfirm, setShowDeleteChannelConfirm] = useState(false);
+  const [deletingChannel, setDeletingChannel] = useState(false);
+
+  // Edit Channel state (YouTube-style: Mail ID separate from Creator Channel)
   const buildSlugHandle = (raw?: string, fallbackName?: string) => {
     const base = (raw || fallbackName || 'channel')
       .toLowerCase()
@@ -135,14 +230,28 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       .slice(0, 24);
     return base || 'peacechannel';
   };
-  const [isEditingChannel, setIsEditingChannel] = useState(false);
-  const [channelName, setChannelName] = useState(userProfile.name || '');
-  const [channelHandle, setChannelHandle] = useState(
-    buildSlugHandle(userProfile.username, userProfile.name)
+  const resolvedChannelName = userProfile.channelName || userProfile.name || '';
+  const resolvedChannelAvatar = userProfile.channelAvatar || userProfile.avatar || '';
+  const resolvedChannelBanner = userProfile.channelBanner || '';
+  const resolvedChannelHandle = buildSlugHandle(
+    userProfile.channelHandle || userProfile.username,
+    resolvedChannelName
   );
+  const [isEditingChannel, setIsEditingChannel] = useState(false);
+  const [channelName, setChannelName] = useState(resolvedChannelName);
+  const [channelPhone, setChannelPhone] = useState(userProfile.phone || '');
+  const [channelHandle, setChannelHandle] = useState(resolvedChannelHandle);
   const [channelBio, setChannelBio] = useState(userProfile.bio || '');
-  const [channelAvatar, setChannelAvatar] = useState(userProfile.avatar || '');
+  const [channelAvatar, setChannelAvatar] = useState(resolvedChannelAvatar);
   const [channelAvatarFile, setChannelAvatarFile] = useState<File | null>(null);
+  const [channelBanner, setChannelBanner] = useState(resolvedChannelBanner);
+  const [channelBannerFile, setChannelBannerFile] = useState<File | null>(null);
+  const [channelCommentsEnabled, setChannelCommentsEnabled] = useState<boolean>(
+    userProfile.channelCommentsEnabled !== false
+  );
+  const [defaultVideoPrivacy, setDefaultVideoPrivacy] = useState<'public' | 'private'>(
+    userProfile.defaultVideoPrivacy || 'public'
+  );
   const [channelSaving, setChannelSaving] = useState(false);
   const [channelMsg, setChannelMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -167,6 +276,10 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   // Studio Upload / Create Video state
   const [uploadKind, setUploadKind] = useState<'video' | 'short'>('video');
   const [studioTitle, setStudioTitle] = useState('');
+  const [studioDescription, setStudioDescription] = useState('');
+  const [studioVisibility, setStudioVisibility] = useState<'public' | 'private' | 'draft'>(
+    userProfile.defaultVideoPrivacy === 'private' ? 'private' : 'public'
+  );
   const [studioHashtags, setStudioHashtags] = useState('#Peaceverse24 #Halal');
   const [studioCategory, setStudioCategory] = useState('Lectures');
   const [studioVideoFile, setStudioVideoFile] = useState<File | null>(null);
@@ -211,20 +324,70 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     };
   }, [activeTab, stopStudioMusicPreview]);
 
-  const isVerified = userProfile.nidVerification?.status === 'verified';
-  const hasChannel = isAuthenticated && Boolean(userProfile.isCreator);
   const totalViews = myPosts.reduce((sum, p) => sum + (p.viewsCount || 1), 0);
 
   React.useEffect(() => {
     setActiveTab(initialTab);
-  }, [initialTab]);
+    if (initialTab === 'settings' || initialTab === 'nid' || initialTab === 'upload') {
+      setChannelViewOpen(false);
+    } else if (hasChannel) {
+      setChannelViewOpen(true);
+    } else {
+      setChannelViewOpen(false);
+    }
+  }, [initialTab, hasChannel]);
+
+  // Refresh Subscribers, Subscriptions, Live History, Gifts when inside Channel view
+  React.useEffect(() => {
+    setLiveHistory(getLiveHistoryList(userProfile.id));
+    setGiftHistory(getGiftHistoryList());
+    let active = true;
+    setSubsLoading(true);
+    Promise.all([
+      fetchMySubscribersFromFirestore(userProfile.id),
+      fetchMySubscriptionsFromFirestore(userProfile.id),
+    ])
+      .then(([subs, subsc]) => {
+        if (!active) return;
+        setMySubscribers(subs);
+        setMySubscriptions(subsc);
+      })
+      .finally(() => {
+        if (active) setSubsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userProfile.id, followsTick, channelViewOpen, channelSectionTab]);
 
   React.useEffect(() => {
-    setChannelName(userProfile.name || '');
-    setChannelHandle(buildSlugHandle(userProfile.username, userProfile.name));
+    const nextName = userProfile.channelName || userProfile.name || '';
+    const nextAvatar = userProfile.channelAvatar || userProfile.avatar || '';
+    const nextHandle = buildSlugHandle(
+      userProfile.channelHandle || userProfile.username,
+      nextName
+    );
+    setChannelName(nextName);
+    setChannelPhone(userProfile.phone || '');
+    setChannelHandle(nextHandle);
     setChannelBio(userProfile.bio || '');
-    setChannelAvatar(userProfile.avatar || '');
-  }, [userProfile.name, userProfile.username, userProfile.bio, userProfile.avatar]);
+    setChannelAvatar(nextAvatar);
+    setChannelBanner(userProfile.channelBanner || '');
+    setChannelCommentsEnabled(userProfile.channelCommentsEnabled !== false);
+    setDefaultVideoPrivacy(userProfile.defaultVideoPrivacy || 'public');
+  }, [
+    userProfile.channelName,
+    userProfile.name,
+    userProfile.phone,
+    userProfile.channelHandle,
+    userProfile.username,
+    userProfile.bio,
+    userProfile.channelAvatar,
+    userProfile.avatar,
+    userProfile.channelBanner,
+    userProfile.channelCommentsEnabled,
+    userProfile.defaultVideoPrivacy,
+  ]);
 
   const handleSaveChannel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -240,23 +403,39 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     setChannelSaving(true);
     setChannelMsg(null);
     try {
-      let nextAvatar = channelAvatar || userProfile.avatar;
+      let nextAvatar = channelAvatar || resolvedChannelAvatar || userProfile.avatar;
       if (channelAvatarFile) {
         nextAvatar = await uploadMediaFile(channelAvatarFile, {
           mimeType: channelAvatarFile.type || 'image/jpeg',
           fileName: `channel-avatar-${Date.now()}`,
         });
       }
+      let nextBanner = channelBanner || resolvedChannelBanner;
+      if (channelBannerFile) {
+        nextBanner = await uploadMediaFile(channelBannerFile, {
+          mimeType: channelBannerFile.type || 'image/jpeg',
+          fileName: `channel-banner-${Date.now()}`,
+        });
+      }
       const cleanHandle = buildSlugHandle(channelHandle, cleanName);
       const updatedProfile: UserProfile = {
         ...userProfile,
+        channelName: cleanName,
+        channelHandle: cleanHandle,
+        channelAvatar: nextAvatar,
+        channelBanner: nextBanner,
+        channelCommentsEnabled,
+        defaultVideoPrivacy,
         name: cleanName,
+        phone: channelPhone.trim(),
         username: cleanHandle,
         bio: channelBio.trim(),
         avatar: nextAvatar,
+        isCreator: true,
       };
       await onUpdateChannel?.(updatedProfile);
       setChannelAvatarFile(null);
+      setChannelBannerFile(null);
       setIsEditingChannel(false);
       setChannelMsg({ type: 'ok', text: 'Your channel has been updated!' });
       setTimeout(() => setChannelMsg(null), 3500);
@@ -453,20 +632,25 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         ? { ...studioMusic, volume: studioMusicVolume, copyrightSafe: true, source: 'Jamendo Music' }
         : undefined;
 
+      const isDraft = studioVisibility === 'draft';
+      const isPriv = studioVisibility === 'private';
+      const cleanDesc = sanitizeInput(studioDescription.trim(), 500);
+
       const newPost: PostItem = {
         id: `pv-vid-${Date.now()}`,
         authorId: userProfile.id,
         author: {
-          name: userProfile.name,
-          avatar: userProfile.avatar,
+          name: userProfile.channelName || userProfile.name,
+          avatar: userProfile.channelAvatar || userProfile.avatar,
           verified: userProfile.verified ?? true,
           subtitle: `${studioCategory} · Peaceverse24`,
         },
-        timeAgo: 'Just now',
-        isPublic: true,
-        privacy: 'public',
-        status: 'approved',
+        timeAgo: isDraft ? 'Draft' : 'Just now',
+        isPublic: studioVisibility === 'public',
+        privacy: isPriv ? 'private' : 'public',
+        status: isDraft ? 'draft' : 'approved',
         contentBangla: cleanTitle,
+        description: cleanDesc || undefined,
         mediaType: studioMediaKind,
         mediaUrl: uploadedVideoUrl,
         thumbnailUrl: uploadedThumbUrl || (studioMediaKind === 'image' ? uploadedVideoUrl : undefined),
@@ -504,6 +688,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       setStudioProgress(100);
       stopStudioMusicPreview();
       setStudioTitle('');
+      setStudioDescription('');
       setStudioVideoFile(null);
       setStudioMediaKind('video');
       setStudioVideoPreview('');
@@ -513,7 +698,13 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       setStudioStockThumbAuthor('');
       setStudioMusic(null);
       setStudioMusicVolume(70);
-      setStudioUploadOk('আপনার ভিডিও/ফটো সফলভাবে আপলোড হয়েছে!');
+      setStudioUploadOk(
+        isDraft
+          ? 'Draft হিসেবে সংরক্ষণ করা হয়েছে!'
+          : isPriv
+          ? 'Private ভিডিও হিসেবে আপলোড হয়েছে!'
+          : 'আপনার ভিডিও/ফটো সফলভাবে আপলোড হয়েছে!'
+      );
       setActiveTab('videos');
     } catch (err: any) {
       setStudioUploadErr(err?.message || 'Upload failed. Please try again.');
@@ -522,8 +713,1271 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     }
   };
 
-  const resolvedHandle = buildSlugHandle(userProfile.username, userProfile.name);
+  const resolvedHandle = resolvedChannelHandle;
   const activeStudioThumbPreview = studioThumbPreview || studioStockThumbUrl;
+  const totalChannelLikes = myPosts.reduce((sum, p) => sum + (p.reactions?.total || 0), 0);
+  const totalChannelComments = myPosts.reduce((sum, p) => sum + (p.comments?.length || 0), 0);
+  const subscribersCount = Math.max(
+    mySubscribers.length,
+    myPosts[0]?.channelSubscribers || 0
+  );
+
+  const channelVideosList = React.useMemo(() => {
+    const list = myPosts.filter((p) => !(p.isShort || p.videoKind === 'reel'));
+    return channelSort === 'popular'
+      ? [...list].sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0))
+      : [...list].sort((a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0));
+  }, [myPosts, channelSort]);
+
+  const channelShortsList = React.useMemo(() => {
+    const list = myPosts.filter((p) => Boolean(p.isShort || p.videoKind === 'reel'));
+    return channelSort === 'popular'
+      ? [...list].sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0))
+      : [...list].sort((a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0));
+  }, [myPosts, channelSort]);
+
+  const channelUploadsList = React.useMemo(() => {
+    return myPosts
+      .filter((p) => {
+        if (uploadsFilter === 'draft') return p.status === 'draft';
+        if (uploadsFilter === 'private') return p.status !== 'draft' && p.privacy === 'private';
+        return p.status !== 'draft' && p.privacy !== 'private';
+      })
+      .sort((a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0));
+  }, [myPosts, uploadsFilter]);
+
+  const receivedGiftsList = React.useMemo(() => {
+    return giftHistory.filter(
+      (g) => g.recipientId === userProfile.id || g.recipientName === resolvedChannelName
+    );
+  }, [giftHistory, userProfile.id, resolvedChannelName]);
+
+  const renderEditChannelForm = () => (
+    <form
+      onSubmit={handleSaveChannel}
+      className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3"
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-14 h-14 rounded-full overflow-hidden border-2 border-[#16A34A] shrink-0">
+          <img
+            src={
+              channelAvatarFile
+                ? URL.createObjectURL(channelAvatarFile)
+                : channelAvatar || resolvedChannelAvatar || userProfile.avatar
+            }
+            alt="Channel photo"
+            className="w-full h-full object-cover"
+          />
+        </div>
+        <label className="h-9 px-3.5 rounded-full bg-white border border-zinc-300 hover:border-[#16A34A] text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5 cursor-pointer">
+          <Camera className="w-3.5 h-3.5 text-[#16A34A]" />
+          <span>{channelAvatarFile ? channelAvatarFile.name : 'Change Photo'}</span>
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => setChannelAvatarFile(e.target.files?.[0] || null)}
+          />
+        </label>
+        <label className="h-9 px-3.5 rounded-full bg-white border border-zinc-300 hover:border-[#16A34A] text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5 cursor-pointer">
+          <ImageIcon className="w-3.5 h-3.5 text-[#16A34A]" />
+          <span>{channelBannerFile ? channelBannerFile.name : 'Change Banner / Cover'}</span>
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => setChannelBannerFile(e.target.files?.[0] || null)}
+          />
+        </label>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs font-bold text-zinc-700 mb-1">Channel Name</label>
+          <input
+            type="text"
+            required
+            value={channelName}
+            onChange={(e) => setChannelName(e.target.value)}
+            placeholder="Your channel name"
+            className="w-full h-10 px-3 rounded-xl bg-white border border-zinc-200 text-sm focus:outline-none focus:border-[#16A34A]"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-bold text-zinc-700 mb-1">Channel ID (@username)</label>
+          <div className="flex items-center h-10 px-3 rounded-xl bg-white border border-zinc-200 focus-within:border-[#16A34A]">
+            <span className="text-sm font-bold text-zinc-400 mr-1">@</span>
+            <input
+              type="text"
+              value={channelHandle}
+              onChange={(e) =>
+                setChannelHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+              }
+              placeholder="channelhandle"
+              className="w-full bg-transparent text-sm focus:outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs font-bold text-zinc-700 mb-1">
+            Phone Number (ফোন নাম্বার)
+          </label>
+          <input
+            type="tel"
+            value={channelPhone}
+            onChange={(e) => setChannelPhone(e.target.value)}
+            placeholder="+880 1XXX-XXXXXX / +91 XXXXX-XXXXX"
+            className="w-full h-10 px-3 rounded-xl bg-white border border-zinc-200 text-sm focus:outline-none focus:border-[#16A34A]"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-bold text-zinc-700 mb-1">
+            Linked Mail ID (Google Login)
+          </label>
+          <input
+            type="email"
+            readOnly
+            value={userProfile.email || ''}
+            className="w-full h-10 px-3 rounded-xl bg-zinc-100 border border-zinc-200 text-xs font-semibold text-zinc-600"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-bold text-zinc-700 mb-1">Channel Bio / Description</label>
+        <textarea
+          rows={2}
+          value={channelBio}
+          onChange={(e) => setChannelBio(e.target.value)}
+          placeholder="Tell viewers what peaceful & halal videos you share..."
+          className="w-full p-3 rounded-xl bg-white border border-zinc-200 text-sm focus:outline-none focus:border-[#16A34A]"
+        />
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          type="submit"
+          disabled={channelSaving}
+          className="h-10 px-5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+        >
+          {channelSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+          <span>Save Channel</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsEditingChannel(false)}
+          className="h-10 px-4 rounded-xl bg-zinc-200 hover:bg-zinc-300 text-zinc-800 text-xs font-bold cursor-pointer"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+
+  const renderChannelVideoRow = (post: PostItem) => {
+    const isEditingThis = editingPostId === post.id;
+    const isHidden = post.privacy === 'private';
+    const isDraft = post.status === 'draft';
+
+    return (
+      <div
+        key={post.id}
+        className="bg-zinc-50 border border-zinc-200 rounded-2xl p-3 space-y-2.5 transition-colors"
+      >
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => onWatchVideo(post)}
+            className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            <div className="w-28 aspect-video rounded-xl bg-zinc-900 overflow-hidden shrink-0 flex items-center justify-center relative">
+              {post.thumbnailUrl ? (
+                <img src={post.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+              ) : (
+                <Play className="w-5 h-5 text-white fill-white" />
+              )}
+              <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-bold">
+                {post.duration || '01:00'}
+              </span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {isDraft && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-extrabold">
+                    DRAFT
+                  </span>
+                )}
+                {!isDraft && isHidden && (
+                  <span className="px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-800 text-[9px] font-extrabold">
+                    PRIVATE
+                  </span>
+                )}
+                {post.isShort && (
+                  <span className="px-1.5 py-0.5 rounded bg-red-100 text-[#DC2626] text-[9px] font-extrabold">
+                    SHORT
+                  </span>
+                )}
+              </div>
+              <p className="text-xs font-extrabold text-zinc-950 line-clamp-2 mt-0.5">
+                {post.contentBangla}
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-1">
+                {(post.viewsCount || 1).toLocaleString()} views · {post.reactions.total} likes
+              </p>
+            </div>
+          </button>
+        </div>
+
+        {/* Edit / Hide / Publish / Delete controls */}
+        <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-zinc-200/80">
+          {onUpdatePost && (
+            <button
+              type="button"
+              onClick={() => {
+                if (isEditingThis) {
+                  setEditingPostId(null);
+                } else {
+                  setEditingPostId(post.id);
+                  setEditingPostTitle(post.contentBangla || '');
+                  setEditingPostDesc(post.description || '');
+                }
+              }}
+              className="h-8 px-2.5 rounded-lg bg-white border border-zinc-200 hover:border-zinc-400 text-[11px] font-bold text-zinc-800 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Pencil className="w-3 h-3" />
+              <span>Edit</span>
+            </button>
+          )}
+
+          {onUpdatePost && isDraft && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdatePost(post.id, {
+                  status: 'approved',
+                  privacy: 'public',
+                  isPublic: true,
+                  timeAgo: 'Just now',
+                })
+              }
+              className="h-8 px-2.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Check className="w-3 h-3" />
+              <span>Publish</span>
+            </button>
+          )}
+
+          {onUpdatePost && !isDraft && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdatePost(post.id, {
+                  privacy: isHidden ? 'public' : 'private',
+                  isPublic: isHidden,
+                })
+              }
+              className="h-8 px-2.5 rounded-lg bg-white border border-zinc-200 hover:border-zinc-400 text-[11px] font-bold text-zinc-800 inline-flex items-center gap-1 cursor-pointer"
+            >
+              {isHidden ? <Eye className="w-3 h-3 text-[#16A34A]" /> : <EyeOff className="w-3 h-3" />}
+              <span>{isHidden ? 'Make Public' : 'Hide'}</span>
+            </button>
+          )}
+
+          {onDeleteVideo && (
+            <button
+              type="button"
+              onClick={() => onDeleteVideo(post)}
+              className="h-8 px-2.5 rounded-lg bg-red-50 hover:bg-red-100 text-[#DC2626] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ml-auto"
+              aria-label="Delete video"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Delete</span>
+            </button>
+          )}
+        </div>
+
+        {isEditingThis && onUpdatePost && (
+          <div className="p-2.5 rounded-xl bg-white border border-zinc-200 space-y-2">
+            <input
+              type="text"
+              value={editingPostTitle}
+              onChange={(e) => setEditingPostTitle(e.target.value)}
+              placeholder="Video title..."
+              className="w-full h-9 px-2.5 rounded-lg border border-zinc-200 text-xs font-semibold"
+            />
+            <textarea
+              rows={2}
+              value={editingPostDesc}
+              onChange={(e) => setEditingPostDesc(e.target.value)}
+              placeholder="Description..."
+              className="w-full p-2 rounded-lg border border-zinc-200 text-xs"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdatePost(post.id, {
+                    contentBangla: sanitizeInput(editingPostTitle.trim(), 140) || post.contentBangla,
+                    description: sanitizeInput(editingPostDesc.trim(), 500),
+                  });
+                  setEditingPostId(null);
+                }}
+                className="h-8 px-3 rounded-lg bg-[#16A34A] text-white text-[11px] font-extrabold cursor-pointer"
+              >
+                Save Changes
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingPostId(null)}
+                className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-700 text-[11px] font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // =========================================================================
+  // FULL CHANNEL A–I VIEW ("My Channel" — Profile, Dashboard, Uploads, Live, Subscribers, Gifts, Settings)
+  // =========================================================================
+  if (channelViewOpen && hasChannel) {
+    const bannerSrc = channelBannerFile
+      ? URL.createObjectURL(channelBannerFile)
+      : resolvedChannelBanner;
+
+    return (
+      <div className="max-w-4xl mx-auto pb-24 px-3 sm:px-5 pt-4 space-y-4">
+        <div className="bg-white border border-zinc-200 rounded-3xl overflow-hidden shadow-xs">
+          {/* Top Bar: Mail ID Switcher + Creator Studio + Upload */}
+          <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setChannelViewOpen(false);
+                setIsEditingChannel(false);
+              }}
+              className="h-9 px-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 text-zinc-800 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Mail ID / Studio</span>
+            </button>
+            <span className="text-xs font-extrabold text-[#16A34A] uppercase tracking-wider">
+              My Channel
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowLiveOptionsSheet((v) => !v)}
+                className="h-9 px-3.5 rounded-full bg-gradient-to-r from-[#DC2626] to-[#E11D48] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                <span>LIVE</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenUploadModal) {
+                    onOpenUploadModal('video');
+                  } else {
+                    setChannelViewOpen(false);
+                    setActiveTab('upload');
+                  }
+                }}
+                className="h-9 px-3.5 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 5 LIVE OPTIONS POPOVER INSIDE CHANNEL */}
+          {showLiveOptionsSheet && (
+            <div className="p-4 bg-zinc-950 text-white border-b border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-extrabold">Choose Live Type (No Conditions)</h3>
+                  <p className="text-[11px] text-zinc-400">
+                    0 Subscriber হলেও সাথে সাথে Live করতে পারবেন
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLiveOptionsSheet(false)}
+                  className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {(
+                  [
+                    { id: 'solo' as PeaceLiveType, label: 'Solo Live', sub: 'Private', icon: Lock },
+                    { id: 'public' as PeaceLiveType, label: 'Public Live', sub: 'Everyone', icon: Globe },
+                    { id: 'private' as PeaceLiveType, label: 'Private Live', sub: 'Subscribers', icon: UserCheck },
+                    { id: 'group' as PeaceLiveType, label: 'Group Live', sub: 'Invite 2-6', icon: Users },
+                    { id: 'battle' as PeaceLiveType, label: 'Battle Live', sub: 'VS Score', icon: Swords },
+                  ]
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setShowLiveOptionsSheet(false);
+                        if (onGoLiveWithType) onGoLiveWithType(item.id);
+                        else onGoLive?.();
+                      }}
+                      className="p-2.5 rounded-2xl bg-white/10 hover:bg-emerald-500/25 border border-white/15 text-left cursor-pointer transition-colors"
+                    >
+                      <Icon className="w-4 h-4 text-emerald-400 mb-1" />
+                      <p className="text-xs font-extrabold">{item.label}</p>
+                      <p className="text-[10px] text-zinc-400">{item.sub}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* A. Channel Banner / Cover */}
+          <div className="h-28 sm:h-36 bg-gradient-to-r from-[#07110d] via-[#123123] to-[#16A34A]/80 relative overflow-hidden flex items-end px-4 pb-3">
+            {bannerSrc && (
+              <img
+                src={bannerSrc}
+                alt="Channel Banner"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
+            <div className="relative z-10 flex items-center justify-between w-full gap-2">
+              <div className="text-white/95 text-xs font-bold tracking-wide truncate">
+                Peaceverse24 · {resolvedChannelName}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEditingChannel(true)}
+                className="h-7 px-2.5 rounded-lg bg-black/55 hover:bg-black/75 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Camera className="w-3 h-3" />
+                <span>Edit Banner</span>
+              </button>
+            </div>
+          </div>
+
+          {/* A. Channel Profile Identity + Stats + Actions */}
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <img
+                src={resolvedChannelAvatar}
+                alt={resolvedChannelName}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#16A34A] shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-xl font-extrabold text-zinc-950 truncate">
+                    {resolvedChannelName}
+                  </h1>
+                  {isVerified && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16A34A]">
+                      <ShieldCheck className="w-4 h-4" />
+                      18+
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs font-bold text-zinc-600 mt-0.5">@{resolvedHandle}</p>
+                <p className="text-xs text-zinc-600 mt-1 font-semibold">
+                  {subscribersCount.toLocaleString()} Subscribers · {totalChannelLikes.toLocaleString()} Likes · {totalViews.toLocaleString()} Views
+                </p>
+                {userProfile.bio && (
+                  <p className="text-xs text-zinc-700 mt-1.5 line-clamp-2">{userProfile.bio}</p>
+                )}
+              </div>
+            </div>
+
+            {/* Action Buttons: Edit Channel | Share Channel | Analytics | Bell Preview */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditingChannel((v) => !v);
+                  setChannelMsg(null);
+                }}
+                className={`h-10 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  isEditingChannel
+                    ? 'bg-zinc-950 text-white'
+                    : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-900'
+                }`}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit Channel</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onShareChannel?.(userProfile)}
+                className="h-10 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5 text-[#16A34A]" />
+                <span>Share Channel</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setChannelAnalyticsOpen((v) => !v)}
+                className={`h-10 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  channelAnalyticsOpen
+                    ? 'bg-zinc-950 text-white'
+                    : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-900'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+                <span>Analytics</span>
+              </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setPreviewBellMenuOpen((v) => !v)}
+                  className="w-full h-10 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {previewBell === 'none' ? (
+                    <BellOff className="w-3.5 h-3.5 text-zinc-600" />
+                  ) : previewBell === 'all' ? (
+                    <BellRing className="w-3.5 h-3.5 text-[#16A34A]" />
+                  ) : (
+                    <Bell className="w-3.5 h-3.5 text-zinc-800" />
+                  )}
+                  <span className="capitalize">Bell: {previewBell}</span>
+                </button>
+                {previewBellMenuOpen && (
+                  <div className="absolute right-0 top-11 z-30 w-44 rounded-2xl bg-white border border-zinc-200 shadow-xl p-1.5 space-y-0.5">
+                    {(['all', 'personalized', 'none'] as BellNotificationPref[]).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          setPreviewBell(opt);
+                          setChannelBellPref(userProfile.id || 'self', opt);
+                          setPreviewBellMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl text-left text-xs font-bold capitalize cursor-pointer ${
+                          previewBell === opt ? 'bg-zinc-950 text-white' : 'text-zinc-800 hover:bg-zinc-100'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {channelMsg && (
+              <div
+                className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                  channelMsg.type === 'ok'
+                    ? 'bg-emerald-50 border border-emerald-200 text-[#16A34A]'
+                    : 'bg-red-50 border border-red-200 text-[#DC2626]'
+                }`}
+              >
+                {channelMsg.type === 'ok' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{channelMsg.text}</span>
+              </div>
+            )}
+
+            {channelAnalyticsOpen && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200">
+                  <p className="text-[11px] font-bold text-zinc-500">Subscribers</p>
+                  <p className="text-base font-extrabold text-zinc-950 mt-0.5">
+                    {subscribersCount.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200">
+                  <p className="text-[11px] font-bold text-zinc-500">Total Views</p>
+                  <p className="text-base font-extrabold text-zinc-950 mt-0.5">
+                    {totalViews.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200">
+                  <p className="text-[11px] font-bold text-zinc-500">Total Likes</p>
+                  <p className="text-base font-extrabold text-zinc-950 mt-0.5">
+                    {totalChannelLikes.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-[11px] font-bold text-[#16A34A]">Beans (60%)</p>
+                  <p className="text-base font-extrabold text-zinc-950 mt-0.5">
+                    {(userProfile.beansBalance ?? userProfile.earnedCoins ?? 0).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {isEditingChannel && renderEditChannelForm()}
+          </div>
+
+          {/* B–I Inside Channel Navigation Tabs */}
+          <div className="px-4 border-t border-b border-zinc-200 flex items-center gap-4 overflow-x-auto no-scrollbar">
+            {(
+              [
+                { id: 'videos', label: `Videos (${channelVideosList.length})` },
+                { id: 'shorts', label: `Shorts (${channelShortsList.length})` },
+                { id: 'lives', label: `Lives (${liveHistory.length})` },
+                { id: 'uploads', label: 'Uploads' },
+                { id: 'subscribers', label: 'Subscribers' },
+                { id: 'gifts', label: 'Gifts' },
+                { id: 'settings', label: 'Settings' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setChannelSectionTab(tab.id)}
+                className={`py-3 text-xs font-extrabold border-b-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  channelSectionTab === tab.id
+                    ? 'border-zinc-950 text-zinc-950'
+                    : 'border-transparent text-zinc-500 hover:text-zinc-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-4 space-y-4">
+            {/* SUB-TAB: MY VIDEOS OR MY SHORTS */}
+            {(channelSectionTab === 'videos' || channelSectionTab === 'shorts') && (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {(['latest', 'popular'] as const).map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setChannelSort(s)}
+                        className={`h-8 px-3.5 rounded-lg text-xs font-bold cursor-pointer ${
+                          channelSort === s
+                            ? 'bg-zinc-950 text-white'
+                            : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                        }`}
+                      >
+                        {s === 'latest' ? 'Latest' : 'Popular'}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const kind = channelSectionTab === 'shorts' ? 'short' : 'video';
+                      if (onOpenUploadModal) onOpenUploadModal(kind);
+                      else {
+                        setChannelViewOpen(false);
+                        setUploadKind(kind);
+                        setActiveTab('upload');
+                      }
+                    }}
+                    className="h-8 px-3.5 rounded-full bg-[#DC2626] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{channelSectionTab === 'shorts' ? 'Upload Short' : 'Upload Video'}</span>
+                  </button>
+                </div>
+
+                {(channelSectionTab === 'videos' ? channelVideosList : channelShortsList).length === 0 ? (
+                  <div className="py-10 text-center space-y-3">
+                    {channelSectionTab === 'shorts' ? (
+                      <Film className="w-8 h-8 text-zinc-400 mx-auto" />
+                    ) : (
+                      <Video className="w-8 h-8 text-zinc-400 mx-auto" />
+                    )}
+                    <p className="text-sm font-extrabold text-zinc-900">
+                      {channelSectionTab === 'shorts'
+                        ? 'এখনো কোনো Short আপলোড করা হয়নি'
+                        : 'আপনার চ্যানেলে এখনো কোনো ভিডিও আপলোড করা হয়নি'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(channelSectionTab === 'videos' ? channelVideosList : channelShortsList).map(
+                      renderChannelVideoRow
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* SUB-TAB: MY LIVES HISTORY + 5 LIVE OPTIONS */}
+            {channelSectionTab === 'lives' && (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-zinc-950 text-white space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold">Start a Live (5 Live Options)</h3>
+                      <p className="text-[11px] text-zinc-400">
+                        Live করার কোনো শর্ত নাই · 0 Subscriber থাকলেও সাথে সাথে Live করুন
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {(
+                      [
+                        { id: 'solo' as PeaceLiveType, label: 'Solo Live', sub: 'Private', icon: Lock },
+                        { id: 'public' as PeaceLiveType, label: 'Public Live', sub: 'Public', icon: Globe },
+                        { id: 'private' as PeaceLiveType, label: 'Private Live', sub: 'Subscribers', icon: UserCheck },
+                        { id: 'group' as PeaceLiveType, label: 'Group Live', sub: 'Invite Friends', icon: Users },
+                        { id: 'battle' as PeaceLiveType, label: 'Battle Live', sub: '2 Creators', icon: Swords },
+                      ]
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            if (onGoLiveWithType) onGoLiveWithType(opt.id);
+                            else onGoLive?.();
+                          }}
+                          className="p-2.5 rounded-xl bg-white/10 hover:bg-emerald-500/25 border border-white/15 text-left cursor-pointer"
+                        >
+                          <Icon className="w-4 h-4 text-emerald-400 mb-1" />
+                          <p className="text-xs font-extrabold">{opt.label}</p>
+                          <p className="text-[10px] text-zinc-400">{opt.sub}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-500">
+                    My Lives History ({liveHistory.length})
+                  </h4>
+                  {liveHistory.length === 0 ? (
+                    <div className="p-8 rounded-2xl bg-zinc-50 border border-zinc-200 text-center space-y-1">
+                      <Radio className="w-7 h-7 text-zinc-400 mx-auto" />
+                      <p className="text-xs font-bold text-zinc-700">No past Lives yet</p>
+                      <p className="text-[11px] text-zinc-500">
+                        Start any Live above — it will automatically appear in My Lives History when ended.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {liveHistory.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-3 flex-wrap"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-2 py-0.5 rounded bg-zinc-950 text-white text-[10px] font-extrabold uppercase">
+                                {item.liveType}
+                              </span>
+                              <p className="text-xs font-extrabold text-zinc-950 truncate">
+                                {item.title}
+                              </p>
+                            </div>
+                            <p className="text-[11px] text-zinc-500 mt-1">
+                              {item.viewersCount} viewers · {item.likesCount} likes · {item.totalBeans} Beans ·{' '}
+                              {formatStudioSeconds(item.durationSec)}
+                            </p>
+                          </div>
+                          {item.liveType === 'solo' && (
+                            <div className="flex items-center gap-1.5">
+                              {item.soloState !== 'uploaded' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    updateLiveHistorySoloState(item.id, 'uploaded');
+                                    setLiveHistory(getLiveHistoryList(userProfile.id));
+                                    onUploadSoloLive?.(item);
+                                  }}
+                                  className="h-8 px-3 rounded-lg bg-[#DC2626] text-white text-[11px] font-extrabold cursor-pointer"
+                                >
+                                  Upload as Video
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateLiveHistorySoloState(item.id, 'deleted');
+                                  setLiveHistory(getLiveHistoryList(userProfile.id));
+                                }}
+                                className="h-8 px-2.5 rounded-lg bg-red-50 text-[#DC2626] text-[11px] font-bold cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* SUB-TAB: UPLOADS (Published | Private | Draft + Edit / Hide / Delete) */}
+            {channelSectionTab === 'uploads' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'published', label: 'Published' },
+                        { id: 'private', label: 'Private' },
+                        { id: 'draft', label: 'Draft' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setUploadsFilter(f.id)}
+                        className={`h-8 px-3.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                          uploadsFilter === f.id
+                            ? 'bg-zinc-950 text-white'
+                            : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenUploadModal) onOpenUploadModal('video');
+                        else {
+                          setChannelViewOpen(false);
+                          setUploadKind('video');
+                          setActiveTab('upload');
+                        }
+                      }}
+                      className="h-8 px-3 rounded-full bg-[#DC2626] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      <span>Upload Video</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenUploadModal) onOpenUploadModal('short');
+                        else {
+                          setChannelViewOpen(false);
+                          setUploadKind('short');
+                          setActiveTab('upload');
+                        }
+                      }}
+                      className="h-8 px-3 rounded-full bg-zinc-950 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Film className="w-3.5 h-3.5" />
+                      <span>Upload Short</span>
+                    </button>
+                  </div>
+                </div>
+
+                {channelUploadsList.length === 0 ? (
+                  <div className="p-8 rounded-2xl bg-zinc-50 border border-zinc-200 text-center text-xs text-zinc-500">
+                    No {uploadsFilter} uploads yet.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {channelUploadsList.map(renderChannelVideoRow)}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SUB-TAB: SUBSCRIBERS & SUBSCRIPTIONS + BELL PREFS */}
+            {channelSectionTab === 'subscribers' && (
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold text-zinc-950">
+                      My Subscribers List ({subscribersCount})
+                    </h3>
+                    {subsLoading && <Loader2 className="w-4 h-4 animate-spin text-[#16A34A]" />}
+                  </div>
+                  {mySubscribers.length === 0 ? (
+                    <div className="p-5 rounded-2xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-500 text-center">
+                      No subscribers yet. Share your videos or Go Live anytime (0 subscribers required!).
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {mySubscribers.map((sub) => (
+                        <div
+                          key={sub.id}
+                          className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-center gap-3"
+                        >
+                          <img
+                            src={sub.avatar}
+                            alt={sub.name}
+                            className="w-10 h-10 rounded-full object-cover border border-zinc-200 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-extrabold text-zinc-950 truncate">{sub.name}</p>
+                            <p className="text-[10px] text-zinc-500">Subscriber</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-zinc-200">
+                  <h3 className="text-sm font-extrabold text-zinc-950">
+                    My Subscriptions List ({mySubscriptions.length})
+                  </h3>
+                  {mySubscriptions.length === 0 ? (
+                    <div className="p-5 rounded-2xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-500 text-center">
+                      You have not subscribed to any channels yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {mySubscriptions.map((ch) => (
+                        <div
+                          key={ch.id}
+                          className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2 flex-wrap"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={ch.avatar}
+                              alt={ch.name}
+                              className="w-10 h-10 rounded-full object-cover border border-zinc-200 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-extrabold text-zinc-950 truncate">
+                                {ch.name}
+                              </p>
+                              <p className="text-[10px] text-zinc-500">Bell: {ch.bell}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={ch.bell}
+                              onChange={(e) => {
+                                const nextBell = e.target.value as BellNotificationPref;
+                                setChannelBellPref(ch.id, nextBell);
+                                setMySubscriptions((prev) =>
+                                  prev.map((x) => (x.id === ch.id ? { ...x, bell: nextBell } : x))
+                                );
+                              }}
+                              aria-label="Notification bell preference"
+                              className="h-8 px-2 rounded-lg bg-white border border-zinc-200 text-[11px] font-bold"
+                            >
+                              <option value="all">Bell: All</option>
+                              <option value="personalized">Bell: Personalized</option>
+                              <option value="none">Bell: None</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                recordLocalSubscriptionMeta(false, ch.id, ch.name, ch.avatar);
+                                if (userProfile.id) {
+                                  void toggleFollowUser(
+                                    userProfile.id,
+                                    resolvedChannelName,
+                                    resolvedChannelAvatar,
+                                    ch.id,
+                                    ch.name,
+                                    ch.avatar
+                                  );
+                                }
+                                setMySubscriptions((prev) => prev.filter((x) => x.id !== ch.id));
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-zinc-200 hover:bg-red-100 text-zinc-800 hover:text-[#DC2626] text-[11px] font-bold cursor-pointer"
+                            >
+                              Unsubscribe
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* SUB-TAB: GIFTS RECEIVED & GIFT HISTORY */}
+            {channelSectionTab === 'gifts' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+                    <p className="text-xs font-bold text-[#16A34A]">My Gifts Received (Beans)</p>
+                    <p className="text-2xl font-extrabold text-zinc-950 mt-1">
+                      {(userProfile.beansBalance ?? userProfile.earnedCoins ?? 0).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200">
+                    <p className="text-xs font-bold text-zinc-500">Available Coins</p>
+                    <p className="text-2xl font-extrabold text-zinc-950 mt-1">
+                      {(userProfile.goldenCoins ?? 0).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenWallet}
+                  className="w-full h-10 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Buy Coins or Withdraw Beans (Wallet)
+                </button>
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-zinc-500">
+                    My Gifts Received ({receivedGiftsList.length})
+                  </h3>
+                  {receivedGiftsList.length === 0 ? (
+                    <p className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-500 text-center">
+                      No gifts received yet.
+                    </p>
+                  ) : (
+                    receivedGiftsList.map((g) => (
+                      <div
+                        key={g.id}
+                        className="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xl">{g.giftIcon}</span>
+                          <div className="min-w-0">
+                            <p className="font-extrabold text-zinc-950 truncate">
+                              {g.senderName} sent {g.giftName}
+                            </p>
+                            <p className="text-[11px] text-zinc-500 truncate">{g.contextLabel}</p>
+                          </div>
+                        </div>
+                        <span className="font-extrabold text-[#16A34A] shrink-0">
+                          +{g.beans} Beans
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-zinc-200">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-zinc-500">
+                    All Gift History ({giftHistory.length})
+                  </h3>
+                  {giftHistory.length === 0 ? (
+                    <div className="p-5 rounded-2xl bg-zinc-50 border border-zinc-200 text-center space-y-1">
+                      <Gift className="w-6 h-6 text-zinc-400 mx-auto" />
+                      <p className="text-xs text-zinc-500">No gift activity recorded yet.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {giftHistory.map((g) => (
+                        <div
+                          key={g.id}
+                          className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xl">{g.giftIcon}</span>
+                            <div className="min-w-0">
+                              <p className="font-bold text-zinc-950 truncate">
+                                {g.senderName} → {g.recipientName} ({g.giftName})
+                              </p>
+                              <p className="text-[10px] text-zinc-500 truncate">
+                                {g.contextLabel || 'Peaceverse24'}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="font-extrabold text-zinc-800 shrink-0">
+                            {g.coins} Coins
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* SUB-TAB: CHANNEL SETTINGS (Profile, Privacy, Comments On/Off, Block User, Delete Channel) */}
+            {channelSectionTab === 'settings' && (
+              <div className="space-y-5">
+                {renderEditChannelForm()}
+
+                {/* Privacy & Comments Controls */}
+                <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-[#16A34A]" />
+                    <h3 className="text-sm font-extrabold text-zinc-950">
+                      Privacy &amp; Comment Controls
+                    </h3>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-extrabold text-zinc-900">Default Video Privacy</p>
+                      <p className="text-[11px] text-zinc-500">Public or Private for new uploads</p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {(['public', 'private'] as const).map((priv) => (
+                        <button
+                          key={priv}
+                          type="button"
+                          onClick={() => {
+                            setDefaultVideoPrivacy(priv);
+                            void onUpdateChannel?.({
+                              ...userProfile,
+                              defaultVideoPrivacy: priv,
+                            });
+                          }}
+                          className={`h-8 px-3 rounded-lg text-xs font-bold capitalize cursor-pointer ${
+                            defaultVideoPrivacy === priv
+                              ? 'bg-zinc-950 text-white'
+                              : 'bg-white border border-zinc-200 text-zinc-700'
+                          }`}
+                        >
+                          {priv}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-200">
+                    <div>
+                      <p className="text-xs font-extrabold text-zinc-900">Channel Comments</p>
+                      <p className="text-[11px] text-zinc-500">Turn comments On or Off on your channel</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextVal = !channelCommentsEnabled;
+                        setChannelCommentsEnabled(nextVal);
+                        void onUpdateChannel?.({
+                          ...userProfile,
+                          channelCommentsEnabled: nextVal,
+                        });
+                      }}
+                      className={`h-8 px-3.5 rounded-full text-xs font-extrabold cursor-pointer ${
+                        channelCommentsEnabled
+                          ? 'bg-[#16A34A] text-white'
+                          : 'bg-zinc-200 text-zinc-800'
+                      }`}
+                    >
+                      {channelCommentsEnabled ? 'Comments: ON' : 'Comments: OFF'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Block / Hide User */}
+                <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3">
+                  <h3 className="text-sm font-extrabold text-zinc-950">Block / Hide User</h3>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = blockUserInput.trim();
+                      if (!clean) return;
+                      onBlockCreator?.(clean);
+                      setBlockUserInput('');
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={blockUserInput}
+                      onChange={(e) => setBlockUserInput(e.target.value)}
+                      placeholder="Enter @username or user name to block..."
+                      className="flex-1 h-9 px-3 rounded-xl bg-white border border-zinc-200 text-xs focus:outline-none focus:border-[#DC2626]"
+                    />
+                    <button
+                      type="submit"
+                      className="h-9 px-3.5 rounded-xl bg-zinc-950 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      Block
+                    </button>
+                  </form>
+                  {blockedCreatorIds.length === 0 ? (
+                    <p className="text-[11px] text-zinc-500">No blocked users.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {blockedCreatorIds.map((id) => (
+                        <div
+                          key={id}
+                          className="p-2.5 rounded-xl bg-white border border-zinc-200 flex items-center justify-between text-xs"
+                        >
+                          <span className="font-bold text-zinc-900">{id}</span>
+                          <button
+                            type="button"
+                            onClick={() => onUnblockCreator(id)}
+                            className="px-2.5 py-1 rounded-full bg-[#16A34A] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Unblock
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Delete Channel */}
+                {onDeleteChannel && (
+                  <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 space-y-2.5">
+                    <h3 className="text-sm font-extrabold text-[#DC2626]">Delete Channel</h3>
+                    <p className="text-xs text-zinc-700">
+                      চ্যানেল ডিলিট করলে আপনার চ্যানেল প্রোফাইল মুছে যাবে (আপনার Mail ID ঠিক থাকবে)।
+                    </p>
+                    {!showDeleteChannelConfirm ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowDeleteChannelConfirm(true)}
+                        className="h-9 px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Channel</span>
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={deletingChannel}
+                          onClick={async () => {
+                            setDeletingChannel(true);
+                            try {
+                              await onDeleteChannel();
+                              setShowDeleteChannelConfirm(false);
+                              setChannelViewOpen(false);
+                            } finally {
+                              setDeletingChannel(false);
+                            }
+                          }}
+                          className="h-9 px-4 rounded-xl bg-[#DC2626] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                        >
+                          {deletingChannel ? 'Deleting...' : 'Confirm Delete Channel'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowDeleteChannelConfirm(false)}
+                          className="h-9 px-3 rounded-xl bg-white border border-zinc-200 text-xs font-bold text-zinc-700 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto pb-24 px-3 sm:px-5 pt-4 space-y-5">
@@ -532,10 +1986,10 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-sm font-extrabold text-zinc-950">
-              Continue with Google (Gmail) to Create Your Channel
+              Continue with Google (Gmail) to Open Your Mail ID
             </p>
             <p className="text-xs text-zinc-600 mt-0.5">
-              1-tap Gmail account creation using the Gmail already in your phone — or sign in with Email below.
+              ফোনের জিমেইল দিয়ে অটোমেটিক মেইল আইডি চালু হবে — তারপর নিজের মতো নাম, ফোন নাম্বার ও পাসওয়ার্ড দিয়ে চ্যানেল খুলতে পারবেন।
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -562,33 +2016,9 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
       )}
 
-      {/* Create Channel Callout for Newly Signed-in Google Users */}
-      {isAuthenticated && !userProfile.isCreator && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-extrabold text-zinc-950">
-              Your Google account is connected!
-            </p>
-            <p className="text-xs text-zinc-600 mt-0.5">
-              Create your Peaceverse24 Channel to start uploading Videos and Peace Shorts.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenCreateChannel) onOpenCreateChannel();
-              else setIsEditingChannel(true);
-            }}
-            className="h-10 px-5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <span>Create Channel</span>
-          </button>
-        </div>
-      )}
-
-      {/* Studio Channel Header */}
+      {/* YouTube-Style "You / Mail ID" Account Hub */}
       <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBack}
@@ -597,82 +2027,105 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             <ArrowLeft className="w-4 h-4" />
             <span>Back to Feed</span>
           </button>
-          <span className="text-xs font-extrabold text-[#16A34A] uppercase tracking-wider">
-            {hasChannel ? 'Creator Studio · Your Channel' : 'Your Channel'}
+          <span className="h-8 px-3 rounded-full bg-zinc-100 text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5 max-w-[210px] truncate">
+            <Mail className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+            <span className="truncate">
+              {!isAuthenticated
+                ? 'Accounts · Guest'
+                : userProfile.email
+                ? userProfile.email
+                : 'Mail ID Active'}
+            </span>
           </span>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <img
-              src={userProfile.avatar}
-              alt={userProfile.name}
-              className="w-16 h-16 rounded-full object-cover border-2 border-[#16A34A] shrink-0"
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg font-extrabold text-zinc-950 truncate">{userProfile.name}</h1>
+        {/* Account Identity Row */}
+        <div className="flex items-center gap-3.5 min-w-0">
+          <img
+            src={hasChannel ? resolvedChannelAvatar : userProfile.avatar}
+            alt={hasChannel ? resolvedChannelName : userProfile.name}
+            className="w-16 h-16 rounded-full object-cover border-2 border-[#16A34A] shrink-0"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg font-extrabold text-zinc-950 truncate">
+                {hasChannel ? resolvedChannelName : userProfile.name}
+              </h1>
+              {hasChannel && (
                 <span className="text-xs font-bold text-zinc-500">@{resolvedHandle}</span>
-                {isVerified && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16A34A]">
-                    <ShieldCheck className="w-4 h-4" />
-                    18+ Live
-                  </span>
-                )}
-              </div>
-
-              {/* Email ID Display */}
-              <div className="flex items-center gap-1.5 text-xs text-zinc-600 mt-0.5 truncate">
-                <Mail className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-                <span className="truncate font-semibold">
-                  {userProfile.email || (isAuthenticated ? 'Email linked' : 'Guest mode (Not signed in)')}
+              )}
+              {isVerified && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16A34A]">
+                  <ShieldCheck className="w-4 h-4" />
+                  18+ Live
                 </span>
-              </div>
-
-              <p className="text-xs text-zinc-500 mt-0.5">
-                {myPosts.length} videos · {totalViews.toLocaleString()} views
-              </p>
-              {userProfile.bio && (
-                <p className="text-xs text-zinc-700 mt-1 line-clamp-2">{userProfile.bio}</p>
               )}
             </div>
-          </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setShowStudioAnalytics(false);
-                setActiveTab('upload');
-              }}
-              className="h-10 px-4 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Create Video</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!isAuthenticated) {
-                  onOpenAuth?.();
-                  return;
-                }
-                setIsEditingChannel((v) => !v);
-                setChannelMsg(null);
-              }}
-              className="h-10 px-4 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>{isEditingChannel ? 'Cancel' : 'Edit Channel'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenWallet}
-              className="h-10 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
-            >
-              Buy / Withdraw
-            </button>
+            <div className="flex items-center gap-1.5 text-xs text-zinc-700 mt-0.5 truncate">
+              <Mail className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+              <span className="truncate font-semibold">
+                {userProfile.email
+                  ? `Mail ID: ${userProfile.email}`
+                  : isAuthenticated
+                  ? 'Mail ID linked'
+                  : 'Guest mode (Not signed in)'}
+              </span>
+            </div>
+
+            {!hasChannel && isAuthenticated && (
+              <p className="text-xs text-zinc-500 mt-1">
+                জিমেইল দিয়ে মেইল আইডি খোলা আছে · নিজের নাম, ফোন নাম্বার ও পাসওয়ার্ড দিয়ে চ্যানেল খুলতে Create channel চাপুন
+              </p>
+            )}
           </div>
+        </div>
+
+        {/* YouTube-Style Two Equal Buttons: [View channel / Create channel] + [Coins & Wallet] */}
+        <div className="grid grid-cols-2 gap-2.5">
+          {hasChannel ? (
+            <button
+              type="button"
+              onClick={() => setChannelViewOpen(true)}
+              className="h-11 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            >
+              <Tv className="w-4 h-4" />
+              <span>View channel</span>
+            </button>
+          ) : isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenCreateChannel) onOpenCreateChannel();
+                else setIsEditingChannel(true);
+              }}
+              className="h-11 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            >
+              <Tv className="w-4 h-4" />
+              <span>Create channel</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (onContinueWithGoogle) onContinueWithGoogle();
+                else onOpenAuth?.();
+              }}
+              className="h-11 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Sign in (Gmail)</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenWallet}
+            className="h-11 px-4 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Coins className="w-4 h-4 text-[#16A34A]" />
+            <span>Coins &amp; Wallet</span>
+          </button>
         </div>
 
         {channelMsg && (
@@ -693,99 +2146,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         )}
 
         {/* Inline Edit Channel Form */}
-        {isEditingChannel && (
-          <form
-            onSubmit={handleSaveChannel}
-            className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3"
-          >
-            <div className="flex items-center gap-3">
-              <div className="relative w-14 h-14 rounded-full overflow-hidden border-2 border-[#16A34A] shrink-0">
-                <img
-                  src={
-                    channelAvatarFile
-                      ? URL.createObjectURL(channelAvatarFile)
-                      : channelAvatar || userProfile.avatar
-                  }
-                  alt="Channel photo"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <label className="h-9 px-3.5 rounded-full bg-white border border-zinc-300 hover:border-[#16A34A] text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5 cursor-pointer">
-                <Camera className="w-3.5 h-3.5 text-[#16A34A]" />
-                <span>{channelAvatarFile ? channelAvatarFile.name : 'Change Channel Photo'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => setChannelAvatarFile(e.target.files?.[0] || null)}
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Channel Name</label>
-                <input
-                  type="text"
-                  required
-                  value={channelName}
-                  onChange={(e) => setChannelName(e.target.value)}
-                  placeholder="Your channel name"
-                  className="w-full h-10 px-3 rounded-xl bg-white border border-zinc-200 text-sm focus:outline-none focus:border-[#16A34A]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Channel @Handle</label>
-                <div className="flex items-center h-10 px-3 rounded-xl bg-white border border-zinc-200 focus-within:border-[#16A34A]">
-                  <span className="text-sm font-bold text-zinc-400 mr-1">@</span>
-                  <input
-                    type="text"
-                    value={channelHandle}
-                    onChange={(e) =>
-                      setChannelHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
-                    }
-                    placeholder="channelhandle"
-                    className="w-full bg-transparent text-sm focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">
-                Linked Email ID (Account Login)
-              </label>
-              <input
-                type="email"
-                readOnly
-                value={userProfile.email || ''}
-                className="w-full h-10 px-3 rounded-xl bg-zinc-100 border border-zinc-200 text-xs font-semibold text-zinc-600"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">
-                Channel Description
-              </label>
-              <textarea
-                rows={2}
-                value={channelBio}
-                onChange={(e) => setChannelBio(e.target.value)}
-                placeholder="Tell viewers what peaceful & halal videos you share..."
-                className="w-full p-3 rounded-xl bg-white border border-zinc-200 text-sm focus:outline-none focus:border-[#16A34A]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={channelSaving}
-              className="h-10 px-5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              {channelSaving && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Save Channel</span>
-            </button>
-          </form>
-        )}
+        {isEditingChannel && renderEditChannelForm()}
 
         {/* Studio Quick Metrics */}
         <div className="grid grid-cols-3 gap-2.5 pt-1">
@@ -889,7 +2250,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                 }}
                 className="h-9 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer"
               >
-                {isAuthenticated ? 'Create Channel' : 'Sign In / Create Channel'}
+                {isAuthenticated ? 'Create Channel' : 'Sign In with Gmail'}
               </button>
             )}
           </div>
@@ -1276,7 +2637,19 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  value={studioDescription}
+                  onChange={(e) => setStudioDescription(e.target.value)}
+                  placeholder="Add description about this video..."
+                  maxLength={500}
+                  className="w-full p-3 rounded-xl border border-zinc-200 text-xs text-zinc-950 focus:outline-none focus:border-[#16A34A]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-zinc-700 mb-1">Hashtags</label>
                   <input
@@ -1299,6 +2672,20 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                         {c}
                       </option>
                     ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Visibility</label>
+                  <select
+                    value={studioVisibility}
+                    onChange={(e) =>
+                      setStudioVisibility(e.target.value as 'public' | 'private' | 'draft')
+                    }
+                    className="w-full h-10 px-3 rounded-xl border border-zinc-200 text-xs font-semibold text-zinc-900 bg-white focus:outline-none focus:border-[#16A34A]"
+                  >
+                    <option value="public">Published (Public)</option>
+                    <option value="private">Private</option>
+                    <option value="draft">Draft</option>
                   </select>
                 </div>
               </div>
