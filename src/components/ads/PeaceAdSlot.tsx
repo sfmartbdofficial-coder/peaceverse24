@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Crown, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Crown, MoreVertical, ShieldCheck } from 'lucide-react';
 
 export interface PublicMonetizationConfig {
   siteEnabled: boolean;
@@ -100,7 +100,7 @@ export function injectWebMonetizationScripts(
     }
   }
 
-  // 2. Monetag Script (only when ads enabled, configured with valid URL or zone ID)
+  // 2. Optional Monetag Extra MultiTag Script (when configured in /admin)
   if (config.adsenseEnabled && (config.monetagMultitagUrl || config.monetagZoneId)) {
     const existingMonetag = 'peaceverse-monetag-script';
     if (!document.getElementById(existingMonetag)) {
@@ -117,7 +117,7 @@ export function injectWebMonetizationScripts(
     }
   }
 
-  // 3. Android AAB WebView AdMob Bridge (if wrapped inside Android AAB container)
+  // 3. Android AAB WebView AdMob Native Bridge
   if (config.admobEnabled && config.admob.appId) {
     try {
       const win = window as any;
@@ -130,12 +130,43 @@ export function injectWebMonetizationScripts(
   }
 }
 
+export type AdSlotPlacement = 'feed' | 'watch_top' | 'watch_related';
+
 interface PeaceAdSlotProps {
-  placement: 'feed' | 'watch';
+  placement: AdSlotPlacement;
   isPremium?: boolean;
   adSlotId?: string;
   onUpgradePremium?: () => void;
 }
+
+const SLOT_COPY: Record<
+  AdSlotPlacement,
+  {
+    title: string;
+    brand: string;
+    subline: string;
+    ctaLabel: string;
+  }
+> = {
+  feed: {
+    title: 'Peaceverse24 Premium — বিজ্ঞাপন ছাড়াই ১০০% হালাল ভিডিও ও লাইভ দেখুন',
+    brand: 'Peaceverse24 Official',
+    subline: 'Sponsored · Ad-Free + বোনাস Peace Coins',
+    ctaLabel: 'Upgrade Now',
+  },
+  watch_top: {
+    title: 'বিরতিহীন 4K ভিডিও ও লাইভ উপভোগ করুন — Peaceverse24 Premium',
+    brand: 'Peaceverse24 Studio',
+    subline: 'Sponsored · Remove all video & feed ads',
+    ctaLabel: 'Go Ad-Free',
+  },
+  watch_related: {
+    title: 'ক্রিয়েটর ও ভিউয়ারদের জন্য এক্সক্লুসিভ প্রিমিয়াম মেম্বারশিপ ও কয়েন প্যাক',
+    brand: 'Peaceverse24 Global',
+    subline: 'Sponsored · aamarPay & Paddle Supported',
+    ctaLabel: 'Explore Plans',
+  },
+};
 
 export const PeaceAdSlot: React.FC<PeaceAdSlotProps> = ({
   placement,
@@ -146,6 +177,7 @@ export const PeaceAdSlot: React.FC<PeaceAdSlotProps> = ({
   const config = useMonetizationConfig();
   const insRef = useRef<HTMLModElement | null>(null);
   const pushedRef = useRef(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const adsEnabled = config ? config.adsenseEnabled : true;
   const hasAdSense = Boolean(
@@ -167,78 +199,173 @@ export const PeaceAdSlot: React.FC<PeaceAdSlotProps> = ({
     } catch {}
   }, [hasAdSense, isPremium]);
 
-  // Ad-Free for Premium subscribers or when Admin disables website ads
   if (isPremium || !adsEnabled) {
     return null;
   }
 
-  // Render live Google AdSense unit when configured on live production domain
+  const copy = SLOT_COPY[placement];
+  const isFeed = placement === 'feed';
+
+  // Live Google AdSense Native / Display Unit inside Video Card Geometry
   if (hasAdSense && config?.adsenseClientId) {
     return (
-      <div
-        className={`w-full overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50 p-2 ${
-          placement === 'watch' ? 'my-2' : ''
+      <article
+        className={`bg-white flex flex-col overflow-hidden ${
+          isFeed
+            ? 'border-b sm:border sm:border-zinc-200 sm:rounded-2xl'
+            : 'border-y border-zinc-200'
         }`}
       >
-        <div className="flex items-center justify-between px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-          <span>Sponsored · Halal Ad Network</span>
+        <div className="w-full min-h-[250px] bg-zinc-50 flex items-center justify-center overflow-hidden">
+          <ins
+            ref={insRef as any}
+            className="adsbygoogle block w-full min-h-[250px]"
+            style={{ display: 'block' }}
+            data-ad-client={config.adsenseClientId}
+            data-ad-slot={
+              adSlotId ||
+              (placement === 'feed'
+                ? '7890123456'
+                : placement === 'watch_top'
+                ? '8901234567'
+                : '9012345678')
+            }
+            data-ad-format={placement === 'feed' ? 'fluid' : 'auto'}
+            data-full-width-responsive="true"
+          />
+        </div>
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white">
+          <span className="text-xs font-extrabold text-zinc-900">Sponsored</span>
           {onUpgradePremium && (
             <button
               type="button"
               onClick={onUpgradePremium}
-              className="text-[#16A34A] hover:underline font-bold cursor-pointer normal-case tracking-normal"
+              className="text-xs font-bold text-[#16A34A] hover:underline cursor-pointer"
             >
-              Remove ads
+              Go Ad-Free
             </button>
           )}
         </div>
-        <ins
-          ref={insRef as any}
-          className="adsbygoogle block w-full min-h-[90px]"
-          style={{ display: 'block' }}
-          data-ad-client={config.adsenseClientId}
-          data-ad-slot={adSlotId || (placement === 'watch' ? '8901234567' : '7890123456')}
-          data-ad-format={placement === 'watch' ? 'horizontal' : 'auto'}
-          data-full-width-responsive="true"
-        />
-      </div>
+      </article>
     );
   }
 
-  // Clean, subtle Ad-Free Premium / Creator Network strip when ad keys are pending or on preview
+  // Native Full-Bleed Sponsored Ad Card (Matches Screenshot 1, 2, 3 Video-Feed Card Layout)
   return (
-    <div
-      className={`rounded-2xl border border-zinc-200 bg-zinc-50/90 px-4 py-3 flex items-center justify-between gap-3 ${
-        placement === 'watch' ? 'my-1.5' : 'col-span-1 md:col-span-2 xl:col-span-3'
+    <article
+      className={`bg-white flex flex-col relative ${
+        isFeed
+          ? 'border-b sm:border sm:border-zinc-200 sm:rounded-2xl overflow-hidden'
+          : 'overflow-hidden'
       }`}
     >
-      <div className="flex items-center gap-3 min-w-0">
-        <span className="w-10 h-10 rounded-xl bg-emerald-100 text-[#16A34A] flex items-center justify-center shrink-0">
-          {placement === 'watch' ? (
-            <Crown className="w-5 h-5" />
-          ) : (
-            <Sparkles className="w-5 h-5" />
-          )}
-        </span>
-        <div className="min-w-0">
-          <p className="text-xs font-extrabold text-zinc-900 truncate">
-            Peaceverse24 Ad-Free · বিজ্ঞাপন-মুক্ত দেখুন
-          </p>
-          <p className="text-[11px] text-zinc-500 truncate">
-            প্রিমিয়াম মেম্বার হলে কোনো অ্যাড আসবে না + বোনাস Peace Coins পাবেন
-          </p>
-        </div>
-      </div>
+      {/* Large Visual Media Block */}
+      <button
+        type="button"
+        onClick={onUpgradePremium}
+        className={`relative w-full overflow-hidden bg-zinc-950 block cursor-pointer group text-left ${
+          isFeed ? 'aspect-[4/3] sm:aspect-video' : 'aspect-[4/3] sm:aspect-video'
+        }`}
+      >
+        <img
+          src="/assets/halal_sponsor_banner.jpg"
+          alt={copy.title}
+          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+          loading="lazy"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
 
-      {onUpgradePremium && (
+        {/* Subtle Top Badge + Bottom-Right Action Arrow (matches screenshot native ad card) */}
+        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-bold tracking-wide inline-flex items-center gap-1">
+          <ShieldCheck className="w-3 h-3 text-[#16A34A]" />
+          <span>Sponsored</span>
+        </span>
+
+        <span
+          aria-hidden="true"
+          className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-black/75 text-white flex items-center justify-center shadow-md group-hover:bg-[#16A34A] transition-colors"
+        >
+          <ArrowUpRight className="w-4 h-4" />
+        </span>
+
+        <div className="absolute bottom-3 left-3 right-14">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16A34A] text-white text-[11px] font-extrabold shadow-sm">
+            <Crown className="w-3.5 h-3.5" />
+            <span>{copy.ctaLabel}</span>
+          </span>
+        </div>
+      </button>
+
+      {/* Bottom Native Card Metadata Row: Avatar + Title + Brand/Sponsored + 3-dot Menu */}
+      <div className="px-3.5 py-3 flex items-start gap-3 bg-white">
         <button
           type="button"
           onClick={onUpgradePremium}
-          className="h-10 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold shrink-0 cursor-pointer transition-colors"
+          className="w-10 h-10 rounded-xl bg-zinc-950 border border-zinc-200 overflow-hidden shrink-0 flex items-center justify-center cursor-pointer"
+          aria-label={copy.brand}
         >
-          Go Premium
+          <img
+            src="/icon-192.png"
+            alt={copy.brand}
+            className="w-full h-full object-cover"
+          />
         </button>
-      )}
-    </div>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onUpgradePremium}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onUpgradePremium?.();
+            }
+          }}
+          className="flex-1 min-w-0 cursor-pointer"
+        >
+          <h3 className="text-[15px] font-bold text-zinc-950 leading-snug line-clamp-2">
+            {copy.title}
+          </h3>
+          <p className="text-xs text-zinc-600 mt-0.5 truncate">{copy.brand}</p>
+          <p className="text-xs font-extrabold text-zinc-900 mt-0.5">{copy.subline}</p>
+        </div>
+
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Ad options"
+            className="w-8 h-8 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-600 cursor-pointer"
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
+
+          {menuOpen && (
+            <div className="absolute right-0 bottom-9 z-30 w-48 bg-white border border-zinc-200 rounded-2xl shadow-xl py-1 text-xs">
+              {onUpgradePremium && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onUpgradePremium();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left font-bold text-[#16A34A] hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Remove ads (Premium)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                className="w-full px-3.5 py-2 text-left font-semibold text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+              >
+                Close menu
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
   );
 };

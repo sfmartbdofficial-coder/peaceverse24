@@ -786,8 +786,12 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                 />
               </div>
             )}
+          </div>
+
+          {/* 4.5 Native Sponsored Ad directly below Comments (matches mobile watch layout) */}
+          <div className="border-t border-zinc-200">
             <PeaceAdSlot
-              placement="watch"
+              placement="watch_top"
               isPremium={Boolean(
                 userProfile.isPremium &&
                   (!userProfile.premiumExpiresAt ||
@@ -800,20 +804,37 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
             />
           </div>
 
-          {/* 5. Recommended / Up Next 3m+ Videos Feed Directly Underneath */}
+          {/* 5. Recommended / Up Next 3m+ Videos Feed Directly Underneath with Native In-Feed Ad */}
           {upNextLongVideos.length > 0 && (
             <div className="border-t border-zinc-200 pt-2 pb-8 space-y-2">
-              {upNextLongVideos.map((vid) => (
-                <RelatedVideoRowCard
-                  key={vid.id}
-                  video={vid}
-                  onSelect={(selected) => {
-                    if (onSelectVideo) {
-                      onSelectVideo(selected);
-                    }
-                  }}
-                  onOpenMenu={(selected) => onOpenReportBlock(selected)}
-                />
+              {upNextLongVideos.map((vid, idx) => (
+                <React.Fragment key={vid.id}>
+                  <RelatedVideoRowCard
+                    video={vid}
+                    onSelect={(selected) => {
+                      if (onSelectVideo) {
+                        onSelectVideo(selected);
+                      }
+                    }}
+                    onOpenMenu={(selected) => onOpenReportBlock(selected)}
+                  />
+                  {idx === 0 && (
+                    <div className="border-t border-zinc-200 pt-1">
+                      <PeaceAdSlot
+                        placement="watch_related"
+                        isPremium={Boolean(
+                          userProfile.isPremium &&
+                            (!userProfile.premiumExpiresAt ||
+                              Date.parse(userProfile.premiumExpiresAt) > Date.now())
+                        )}
+                        onUpgradePremium={() => {
+                          onClose();
+                          onOpenPremium?.();
+                        }}
+                      />
+                    </div>
+                  )}
+                </React.Fragment>
               ))}
             </div>
           )}

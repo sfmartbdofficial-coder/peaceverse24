@@ -496,6 +496,13 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         )
       ) : (
         <div className="sm:px-5 sm:pt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-0 sm:gap-5">
+          {!isSearchActive && (
+            <PeaceAdSlot
+              placement="feed"
+              isPremium={isPremium}
+              onUpgradePremium={onOpenPremium}
+            />
+          )}
           {mainVideos.map((post, idx) => {
             void followsTick;
             const isSub = isTargetFollowedLocally(post.authorId, post.author.name);
@@ -522,7 +529,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
                   onOpenReportBlock={onOpenReportBlock}
                   onDeleteVideo={onDeleteVideo}
                 />
-                {idx === 2 && (
+                {idx === 3 && (
                   <PeaceAdSlot
                     placement="feed"
                     isPremium={isPremium}
@@ -532,13 +539,6 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
               </React.Fragment>
             );
           })}
-          {mainVideos.length > 0 && mainVideos.length < 3 && (
-            <PeaceAdSlot
-              placement="feed"
-              isPremium={isPremium}
-              onUpgradePremium={onOpenPremium}
-            />
-          )}
         </div>
       )}
 
