@@ -104,6 +104,10 @@ export function mapSupabasePostToPostItem(row: any): PostItem {
         (row.media_url || row.mediaUrl).match(/\.(mp4|webm|ogg|mov|m4v)($|\?)/i)
     );
 
+  const parsedCreatedAt = row.created_at ? Date.parse(String(row.created_at)) : 0;
+  const createdAtMillis =
+    Number(row.created_at_millis || row.createdAtMillis || parsedCreatedAt) || Date.now();
+
   return {
     id: String(row.id || `sp-${Date.now()}`),
     author: authorObj,
@@ -115,18 +119,36 @@ export function mapSupabasePostToPostItem(row: any): PostItem {
     appealStatus: row.appeal_status || row.appealStatus || 'none',
     authorId: row.author_id || row.authorId,
     contentBangla: sanitizeInput(
-      String(row.content_bangla || row.contentBangla || row.content || ''),
+      String(row.content_bangla || row.contentBangla || row.content || row.title || ''),
       POST_MAX_LENGTH
     ),
+    description: row.description ? sanitizeInput(String(row.description), POST_MAX_LENGTH) : undefined,
     arabicVerse: row.arabic_verse || row.arabicVerse,
     translation: row.translation ? sanitizeInput(String(row.translation), POST_MAX_LENGTH) : undefined,
     reference: row.reference,
     mediaType: isVideo ? 'video' : (row.media_type || row.mediaType || 'none'),
     mediaUrl: sanitizeUrl(row.media_url || row.mediaUrl || row.video_url || row.videoUrl || ''),
+    thumbnailUrl: sanitizeUrl(row.thumbnail_url || row.thumbnailUrl || '') || undefined,
     youtubeId: row.youtube_id || row.youtubeId,
     duration: row.duration,
+    durationSeconds:
+      typeof (row.duration_seconds ?? row.durationSeconds) === 'number'
+        ? Number(row.duration_seconds ?? row.durationSeconds)
+        : undefined,
+    videoKind:
+      row.video_kind === 'reel' || row.videoKind === 'reel'
+        ? 'reel'
+        : row.video_kind === 'long' || row.videoKind === 'long'
+        ? 'long'
+        : undefined,
+    isShort:
+      typeof (row.is_short ?? row.isShort) === 'boolean'
+        ? Boolean(row.is_short ?? row.isShort)
+        : undefined,
     isLive: row.is_live ?? row.isLive ?? false,
     category: row.category || 'Community',
+    viewsCount: Number(row.views_count || row.viewsCount || 1),
+    hashtags: Array.isArray(row.hashtags) ? row.hashtags.map(String) : undefined,
     reactions: row.reactions || {
       total: Number(row.likes_count || row.likesCount || 0),
       likeCount: Number(row.likes_count || row.likesCount || 0),
@@ -143,13 +165,14 @@ export function mapSupabasePostToPostItem(row: any): PostItem {
     feeling: row.feeling,
     taggedFriends: row.tagged_friends || row.taggedFriends,
     typingUsers: row.typing_users || row.typingUsers || [],
+    createdAtMillis,
   };
 }
 
-// Fetch posts from Supabase "posts" table with rate limiting (>20 req/60s blocked)
+// Fetch posts from Supabase "posts" and "videos" tables with rate limiting (>20 req/60s blocked)
 export async function fetchSupabasePosts(
   page: number = 0,
-  pageSize: number = 10,
+  pageSize: number = 50,
   actorId = 'anonymous'
 ): Promise<PostItem[]> {
   if (!supabase) return [];
@@ -163,19 +186,47 @@ export async function fetchSupabasePosts(
     const from = page * pageSize;
     const to = from + pageSize - 1;
 
-    const { data, error } = await supabase
-      .from('posts')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .range(from, to);
+    const [postsRes, videosRes] = await Promise.all([
+      supabase
+        .from('posts')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .range(from, to),
+      page === 0
+        ? supabase
+            .from('videos')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .range(0, pageSize - 1)
+        : Promise.resolve({ data: null, error: null }),
+    ]);
 
-    if (error) {
-      console.warn('Supabase fetch posts notice:', error.message);
-      return [];
+    const merged = new Map<string, PostItem>();
+
+    if (!postsRes.error && Array.isArray(postsRes.data)) {
+      postsRes.data.map(mapSupabasePostToPostItem).forEach((p) => merged.set(p.id, p));
     }
 
-    if (!Array.isArray(data)) return [];
-    return data.map(mapSupabasePostToPostItem);
+    if (!videosRes.error && Array.isArray(videosRes.data)) {
+      videosRes.data.forEach((v: any) => {
+        const mapped = mapSupabasePostToPostItem({
+          ...v,
+          author_id: v.channel_id,
+          content_bangla: v.title,
+          media_type: 'video',
+          media_url: v.video_url,
+          thumbnail_url: v.thumbnail_url,
+          is_short: v.is_short,
+        });
+        if (!merged.has(mapped.id)) {
+          merged.set(mapped.id, mapped);
+        }
+      });
+    }
+
+    return Array.from(merged.values()).sort(
+      (a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0)
+    );
   } catch (err) {
     console.warn('Supabase posts fetch exception:', err);
     return [];

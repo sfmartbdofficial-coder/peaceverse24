@@ -1202,6 +1202,7 @@ function resolveWritableDataDir(): string {
 const USER_DIRECTORY_DATA_DIR = resolveWritableDataDir();
 const USER_DIRECTORY_FILE_PATH = path.resolve(USER_DIRECTORY_DATA_DIR, 'users-directory.json');
 const PAGE_DIRECTORY_FILE_PATH = path.resolve(USER_DIRECTORY_DATA_DIR, 'pages-directory.json');
+const PUBLIC_POSTS_FILE_PATH = path.resolve(USER_DIRECTORY_DATA_DIR, 'public-posts.json');
 
 interface ServerDirectoryPage {
   id: string;
@@ -1236,6 +1237,7 @@ interface ServerDirectoryPage {
 
 const serverUserDirectoryMap = new Map<string, ServerDirectoryUser>();
 const serverPageDirectoryMap = new Map<string, ServerDirectoryPage>();
+const serverPublicPostsMap = new Map<string, Record<string, any>>();
 
 function loadUserDirectoryFromDisk(): void {
   try {
@@ -1344,8 +1346,103 @@ function persistPageDirectoryToDisk(): void {
   }
 }
 
+function normalizeServerPost(raw: any): Record<string, any> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = sanitizeServerText(String(raw.id || ''), 120);
+  if (!id) return null;
+  const status = String(raw.status || 'approved');
+  const privacy = String(raw.privacy || 'public');
+  if (status === 'draft' || status === 'blocked' || status === 'rejected') return null;
+  if (privacy === 'private' || raw.isPublic === false) return null;
+
+  const authorObj =
+    raw.author && typeof raw.author === 'object'
+      ? {
+          name: sanitizeServerText(raw.author.name || 'Peaceverse Creator', 80) || 'Peaceverse Creator',
+          avatar: sanitizeServerAvatarUrl(raw.author.avatar) || '/icon-192.png',
+          verified: Boolean(raw.author.verified ?? true),
+          subtitle: sanitizeServerText(raw.author.subtitle || 'Peaceverse24', 80),
+        }
+      : {
+          name: sanitizeServerText(raw.authorName || 'Peaceverse Creator', 80) || 'Peaceverse Creator',
+          avatar: '/icon-192.png',
+          verified: true,
+          subtitle: 'Peaceverse24',
+        };
+
+  const createdAtMillis = Number(raw.createdAtMillis) || (raw.createdAt ? Date.parse(String(raw.createdAt)) : 0) || Date.now();
+  return {
+    id,
+    authorId: sanitizeServerText(raw.authorId || '', 120) || undefined,
+    author: authorObj,
+    timeAgo: sanitizeServerText(raw.timeAgo || 'Just now', 40) || 'Just now',
+    isPublic: true,
+    privacy: 'public',
+    status: 'approved',
+    contentBangla: sanitizeServerText(raw.contentBangla || '', 1500),
+    description: typeof raw.description === 'string' ? sanitizeServerText(raw.description, 1500) : undefined,
+    arabicVerse: typeof raw.arabicVerse === 'string' ? sanitizeServerText(raw.arabicVerse, 600) : undefined,
+    translation: typeof raw.translation === 'string' ? sanitizeServerText(raw.translation, 800) : undefined,
+    reference: typeof raw.reference === 'string' ? sanitizeServerText(raw.reference, 200) : undefined,
+    mediaType: raw.mediaType === 'video' || raw.mediaType === 'image' || raw.mediaType === 'verseCard' ? raw.mediaType : 'none',
+    mediaUrl: typeof raw.mediaUrl === 'string' ? raw.mediaUrl.trim().slice(0, 2000) : undefined,
+    mediaUrls: Array.isArray(raw.mediaUrls) ? raw.mediaUrls.filter((u: any) => typeof u === 'string').slice(0, 10) : undefined,
+    youtubeId: typeof raw.youtubeId === 'string' ? sanitizeServerText(raw.youtubeId, 40) : undefined,
+    thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl.trim().slice(0, 2000) : undefined,
+    duration: typeof raw.duration === 'string' ? sanitizeServerText(raw.duration, 20) : undefined,
+    durationSeconds: typeof raw.durationSeconds === 'number' && Number.isFinite(raw.durationSeconds) ? raw.durationSeconds : undefined,
+    videoKind: raw.videoKind === 'reel' || raw.videoKind === 'long' ? raw.videoKind : undefined,
+    isShort: typeof raw.isShort === 'boolean' ? raw.isShort : undefined,
+    isLive: Boolean(raw.isLive),
+    category: sanitizeServerText(raw.category || 'Community', 40) || 'Community',
+    hashtags: Array.isArray(raw.hashtags) ? raw.hashtags.map((h: any) => sanitizeServerText(String(h), 40)).filter(Boolean).slice(0, 12) : [],
+    musicTitle: typeof raw.musicTitle === 'string' ? sanitizeServerText(raw.musicTitle, 120) : undefined,
+    backgroundMusic: raw.backgroundMusic && typeof raw.backgroundMusic === 'object' ? raw.backgroundMusic : undefined,
+    viewsCount: typeof raw.viewsCount === 'number' ? raw.viewsCount : 1,
+    channelSubscribers: typeof raw.channelSubscribers === 'number' ? raw.channelSubscribers : undefined,
+    reactions: raw.reactions && typeof raw.reactions === 'object'
+      ? raw.reactions
+      : { total: 0, likeCount: 0, loveCount: 0, subhanallahCount: 0, mashaallahCount: 0 },
+    comments: Array.isArray(raw.comments) ? raw.comments.slice(0, 200) : [],
+    sharesCount: Number(raw.sharesCount || 0),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date(createdAtMillis).toISOString(),
+    createdAtMillis,
+  };
+}
+
+function loadPublicPostsFromDisk(): void {
+  try {
+    if (!fs.existsSync(PUBLIC_POSTS_FILE_PATH)) return;
+    const raw = fs.readFileSync(PUBLIC_POSTS_FILE_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      parsed.forEach((entry: any) => {
+        const clean = normalizeServerPost(entry);
+        if (clean) serverPublicPostsMap.set(clean.id, clean);
+      });
+    }
+  } catch (err) {
+    console.warn('Notice loading public posts cache:', err);
+  }
+}
+
+function persistPublicPostsToDisk(): void {
+  try {
+    if (!fs.existsSync(USER_DIRECTORY_DATA_DIR)) {
+      fs.mkdirSync(USER_DIRECTORY_DATA_DIR, { recursive: true });
+    }
+    const entries = Array.from(serverPublicPostsMap.values())
+      .sort((a, b) => (Number(b.createdAtMillis) || 0) - (Number(a.createdAtMillis) || 0))
+      .slice(0, 500);
+    fs.writeFileSync(PUBLIC_POSTS_FILE_PATH, JSON.stringify(entries), 'utf8');
+  } catch (err) {
+    console.warn('Notice persisting public posts cache:', err);
+  }
+}
+
 loadUserDirectoryFromDisk();
 loadPageDirectoryFromDisk();
+loadPublicPostsFromDisk();
 
 let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
 
@@ -1917,6 +2014,67 @@ app.get('/api/users/directory', async (req, res) => {
     .slice(0, 1000)
     .map(toPublicDirectoryUser);
   return res.json({ users });
+});
+
+app.get('/api/posts', (req, res) => {
+  const limitNum = Math.min(300, Math.max(10, Number(req.query.limit) || 200));
+  const posts = Array.from(serverPublicPostsMap.values())
+    .sort((a, b) => (Number(b.createdAtMillis) || 0) - (Number(a.createdAtMillis) || 0))
+    .slice(0, limitNum);
+  return res.json({ posts });
+});
+
+app.post('/api/posts', (req, res) => {
+  try {
+    const clean = normalizeServerPost(req.body);
+    if (!clean) {
+      return res.status(400).json({ ok: false, error: 'Invalid or non-public post payload.' });
+    }
+    serverPublicPostsMap.set(clean.id, clean);
+    persistPublicPostsToDisk();
+    return res.json({ ok: true, post: clean });
+  } catch (err: any) {
+    console.error('Public post publish error:', err);
+    return res.status(500).json({ ok: false, error: 'Failed to publish post.' });
+  }
+});
+
+app.patch('/api/posts/:id', (req, res) => {
+  const postId = sanitizeServerText(req.params.id, 120);
+  if (!postId) return res.status(400).json({ ok: false, error: 'Missing post ID.' });
+  const existing = serverPublicPostsMap.get(postId);
+  if (!existing) return res.json({ ok: true });
+
+  const patch = req.body || {};
+  if (patch.privacy === 'private' || patch.isPublic === false || patch.status === 'blocked' || patch.status === 'rejected' || patch.status === 'draft') {
+    serverPublicPostsMap.delete(postId);
+    persistPublicPostsToDisk();
+    return res.json({ ok: true, removed: true });
+  }
+
+  const merged = normalizeServerPost({
+    ...existing,
+    ...(typeof patch.contentBangla === 'string' ? { contentBangla: patch.contentBangla } : {}),
+    ...(typeof patch.description === 'string' ? { description: patch.description } : {}),
+    ...(patch.reactions && typeof patch.reactions === 'object' ? { reactions: patch.reactions } : {}),
+    ...(Array.isArray(patch.comments) ? { comments: patch.comments } : {}),
+    ...(typeof patch.sharesCount === 'number' ? { sharesCount: patch.sharesCount } : {}),
+    ...(typeof patch.viewsCount === 'number' ? { viewsCount: patch.viewsCount } : {}),
+  });
+  if (merged) {
+    serverPublicPostsMap.set(postId, merged);
+    persistPublicPostsToDisk();
+  }
+  return res.json({ ok: true });
+});
+
+app.delete('/api/posts/:id', (req, res) => {
+  const postId = sanitizeServerText(req.params.id, 120);
+  if (postId && serverPublicPostsMap.has(postId)) {
+    serverPublicPostsMap.delete(postId);
+    persistPublicPostsToDisk();
+  }
+  return res.json({ ok: true });
 });
 
 app.get('/api/users/search', async (req, res) => {
@@ -2971,8 +3129,10 @@ app.post(
   async (req, res) => {
     try {
       const verified = await verifyFirebaseBearerToken(req.headers.authorization);
-      if (!verified) {
-        return res.status(401).json({ ok: false, error: 'Authentication required to upload media.' });
+      const creatorHeader = sanitizeServerText(req.headers['x-creator-id'], 80).replace(/[^a-zA-Z0-9_-]/g, '');
+      const actorUid = verified?.uid || (creatorHeader ? `creator_${creatorHeader}` : '');
+      if (!actorUid) {
+        return res.status(401).json({ ok: false, error: 'Channel creator identity required to upload media.' });
       }
 
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
@@ -3088,8 +3248,10 @@ app.post(
   async (req, res) => {
     try {
       const verified = await verifyFirebaseBearerToken(req.headers.authorization);
-      if (!verified) {
-        return res.status(401).json({ ok: false, error: 'Authentication required to upload media.' });
+      const creatorHeader = sanitizeServerText(req.headers['x-creator-id'], 80).replace(/[^a-zA-Z0-9_-]/g, '');
+      const actorUid = verified?.uid || (creatorHeader ? `creator_${creatorHeader}` : '');
+      if (!actorUid) {
+        return res.status(401).json({ ok: false, error: 'Channel creator identity required to upload media.' });
       }
 
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
@@ -3141,12 +3303,12 @@ app.post(
 
       if (chunkIndex === 0) {
         const existingSession = readChunkSessionFromDiskOrMemory(rawId, metaPath);
-        if (existingSession && existingSession.ownerUid !== verified.uid) {
+        if (existingSession && existingSession.ownerUid !== actorUid) {
           return res.status(403).json({ ok: false, error: 'Media ID belongs to another user.' });
         }
         if (
           existingSession &&
-          existingSession.ownerUid === verified.uid &&
+          existingSession.ownerUid === actorUid &&
           existingSession.expectedIndex >= 1 &&
           fs.existsSync(partPath)
         ) {
@@ -3166,7 +3328,7 @@ app.post(
           }
         }
         const initialSession: ChunkUploadSession = {
-          ownerUid: verified.uid,
+          ownerUid: actorUid,
           ext,
           totalChunks,
           expectedIndex: 1,
@@ -3190,7 +3352,7 @@ app.post(
           }
           return res.status(403).json({ ok: false, error: 'Invalid or expired upload session.' });
         }
-        if (session.ownerUid !== verified.uid || session.ext !== ext || session.totalChunks !== totalChunks) {
+        if (session.ownerUid !== actorUid || session.ext !== ext || session.totalChunks !== totalChunks) {
           return res.status(403).json({ ok: false, error: 'Invalid or unauthorized upload session.' });
         }
         if (chunkIndex < session.expectedIndex) {

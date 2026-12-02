@@ -70,6 +70,12 @@ import {
   deleteSupabaseVideoAndEdgeFunction,
 } from './lib/supabase';
 import {
+  fetchServerPublicPosts,
+  publishServerPublicPost,
+  updateServerPublicPost,
+  deleteServerPublicPost,
+} from './lib/publicFeed';
+import {
   searchMeilisearchWithSupabaseFallback,
   indexPostInMeilisearch,
 } from './lib/meilisearch';
@@ -1272,14 +1278,25 @@ export default function App() {
   useEffect(() => {
     testFirebaseConnection();
 
-    // 1. Fetch genuine posts from Supabase "posts" table (ORDER BY created_at DESC)
-    fetchSupabasePosts(0, 20).then((spPosts) => {
-      const genuineSpPosts = spPosts.filter(isGenuineFeedPost);
-      if (genuineSpPosts.length > 0) {
+    // 1. Fetch genuine public posts from shared server feed + Supabase so any visitor sees all creators' videos immediately
+    Promise.allSettled([
+      fetchServerPublicPosts(200),
+      fetchSupabasePosts(0, 50),
+    ]).then(([srvRes, spRes]) => {
+      const incoming = [
+        ...(srvRes.status === 'fulfilled' ? srvRes.value : []),
+        ...(spRes.status === 'fulfilled' ? spRes.value : []),
+      ].filter(isGenuineFeedPost);
+      if (incoming.length > 0) {
         setPosts((prev) => {
-          const ids = new Set(prev.map((p) => p.id));
-          const additions = genuineSpPosts.filter((p) => !ids.has(p.id));
-          return [...prev, ...additions];
+          const map = new Map<string, PostItem>();
+          prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, p));
+          incoming.forEach((p) => {
+            if (!map.has(p.id)) map.set(p.id, p);
+          });
+          return Array.from(map.values()).sort(
+            (a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0)
+          );
         });
       }
     });
@@ -1504,16 +1521,21 @@ export default function App() {
 
   const refreshFeedSilently = React.useCallback(async () => {
     try {
-      const [spPosts, spStories] = await Promise.all([
-        fetchSupabasePosts(0, 20),
+      const [srvPosts, spPosts, spStories] = await Promise.all([
+        fetchServerPublicPosts(200),
+        fetchSupabasePosts(0, 50),
         fetchSupabaseStories(),
       ]);
 
-      if (spPosts.length > 0) {
+      const incoming = [...srvPosts, ...spPosts].filter(isGenuineFeedPost);
+      if (incoming.length > 0) {
         setPosts((prev) => {
           const map = new Map<string, PostItem>();
-          prev.forEach((p) => map.set(p.id, p));
-          spPosts.forEach((p) => map.set(p.id, p));
+          prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, p));
+          incoming.forEach((p) => {
+            const existing = map.get(p.id);
+            map.set(p.id, existing ? { ...existing, ...p } : p);
+          });
           return Array.from(map.values()).sort((a: any, b: any) => {
             const tA = Number(a.createdAtMillis || (a.createdAt ? Date.parse(a.createdAt) : 0)) || 0;
             const tB = Number(b.createdAtMillis || (b.createdAt ? Date.parse(b.createdAt) : 0)) || 0;
@@ -1528,14 +1550,23 @@ export default function App() {
     } catch {
       // Silent background refresh
     }
-  }, []);
+  }, [isGenuineFeedPost]);
 
-  // Silent background refresh every 60 seconds without any UI button
+  // Silent background refresh every 20 seconds and on tab focus so new creator uploads appear immediately
   useEffect(() => {
     const intervalId = window.setInterval(() => {
-      refreshFeedSilently();
-    }, 60000);
-    return () => window.clearInterval(intervalId);
+      void refreshFeedSilently();
+    }, 20000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshFeedSilently();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [refreshFeedSilently]);
 
   // Infinite Scroll IntersectionObserver: loads next 10 videos/posts as user scrolls down
@@ -1854,6 +1885,7 @@ export default function App() {
     if (patch.status && patch.status !== 'draft') {
       moderateRealtimePost(postId, patch.status, patch.moderationReason || '');
     }
+    void updateServerPublicPost(postId, patch);
   }, []);
 
   const handleSharePost = (postId: string) => {
@@ -2107,6 +2139,7 @@ export default function App() {
 
     try {
       const dbWrites = Promise.allSettled([
+        publishServerPublicPost(sanitizedPost),
         insertSupabasePost(sanitizedPost, firebaseUser?.uid || userProfile.id),
         ...(sanitizedPost.mediaType === 'video'
           ? [saveSupabaseVideoAndNotify(sanitizedPost, firebaseUser?.uid || userProfile.id)]
@@ -2271,6 +2304,7 @@ export default function App() {
     setPosts((prev) => prev.filter((p) => p.id !== postId));
     setDeletedVideoIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]));
     deleteRealtimePost(postId);
+    void deleteServerPublicPost(postId);
   };
 
   // Confirm delete video + invoke Supabase Edge Function 'delete-video'
@@ -3418,7 +3452,9 @@ export default function App() {
         onClose={() => setShowCreateChannelModal(false)}
         onSaveChannel={async (updated) => {
           await handleSaveChannelProfile(updated);
-          setAccountReactivatedToast(`Channel "${updated.name}" created! You can now upload videos & Go Live.`);
+          setStudioTab('videos');
+          navigateToTab('profile');
+          setAccountReactivatedToast(`Channel "${updated.name}" created! Open Peace studio to manage everything.`);
           setTimeout(() => setAccountReactivatedToast(null), 4000);
         }}
         onSaveAndUpload={async (updated) => {

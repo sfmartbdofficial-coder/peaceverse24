@@ -693,6 +693,20 @@ async function tryUploadToBunnyStreamTus(
   return playbackUrl ? { url: playbackUrl, status: 200 } : { url: null };
 }
 
+function getLocalCreatorHeaderId(): string {
+  try {
+    const raw = localStorage.getItem('qalby_user_profile');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const cand = String(parsed?.channelHandle || parsed?.username || parsed?.id || parsed?.channelName || '')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 60);
+      if (cand) return cand;
+    }
+  } catch {}
+  return 'channel_creator';
+}
+
 async function tryUploadToExpressServer(
   blob: Blob,
   mediaId: string,
@@ -703,6 +717,7 @@ async function tryUploadToExpressServer(
   caps?: MediaServerCapabilities | null
 ): Promise<BackendStorageResult> {
   let activeToken = initialIdToken;
+  const creatorHeaderId = getLocalCreatorHeaderId();
   const safeMime = mimeType || (ext === 'mp4' ? 'video/mp4' : 'image/jpeg');
 
   try {
@@ -723,17 +738,21 @@ async function tryUploadToExpressServer(
         }
         try {
           onProgress?.(Math.min(90, 20 + attempt * 15));
+          const reqHeaders: Record<string, string> = {
+            'Content-Type': 'application/octet-stream',
+            'X-Media-Mime': safeMime,
+            'X-Media-Id': mediaId,
+            'X-Media-Ext': ext,
+            'X-Creator-Id': creatorHeaderId,
+          };
+          if (activeToken) {
+            reqHeaders['Authorization'] = `Bearer ${activeToken}`;
+          }
           const resp = await fetchWithTimeout(
             '/api/media/upload',
             {
               method: 'POST',
-              headers: {
-                Authorization: `Bearer ${activeToken}`,
-                'Content-Type': 'application/octet-stream',
-                'X-Media-Mime': safeMime,
-                'X-Media-Id': mediaId,
-                'X-Media-Ext': ext,
-              },
+              headers: reqHeaders,
               body: payloadBytes,
             },
             75_000
@@ -800,19 +819,23 @@ async function tryUploadToExpressServer(
         }
 
         try {
+          const chunkHeaders: Record<string, string> = {
+            'Content-Type': 'application/octet-stream',
+            'X-Media-Mime': safeMime,
+            'X-Media-Id': mediaId,
+            'X-Media-Ext': ext,
+            'X-Chunk-Index': String(idx),
+            'X-Total-Chunks': String(totalChunks),
+            'X-Creator-Id': creatorHeaderId,
+          };
+          if (activeToken) {
+            chunkHeaders['Authorization'] = `Bearer ${activeToken}`;
+          }
           const resp = await fetchWithTimeout(
             '/api/media/upload-chunk',
             {
               method: 'POST',
-              headers: {
-                Authorization: `Bearer ${activeToken}`,
-                'Content-Type': 'application/octet-stream',
-                'X-Media-Mime': safeMime,
-                'X-Media-Id': mediaId,
-                'X-Media-Ext': ext,
-                'X-Chunk-Index': String(idx),
-                'X-Total-Chunks': String(totalChunks),
-              },
+              headers: chunkHeaders,
               body: chunkBytes,
             },
             75_000
@@ -1044,84 +1067,85 @@ export async function uploadMediaFile(
   let storageResult: BackendStorageResult = { url: null };
   let firestoreResult: { ok: boolean; errorCode?: string; errorMessage?: string } = { ok: false };
 
+  let idToken = '';
   if (user) {
-    let idToken = await user.getIdToken().catch(() => '');
+    idToken = await user.getIdToken().catch(() => '');
     if (!idToken) {
       idToken = await user.getIdToken(true).catch(() => '');
     }
+  }
 
-    if (idToken) {
-      const shouldUseBunnyStreamTus = isVideo && Boolean(caps?.bunnyStream);
+  const shouldUseBunnyStreamTus = Boolean(idToken) && isVideo && Boolean(caps?.bunnyStream);
 
-      if (shouldUseBunnyStreamTus) {
-        serverResult = await tryUploadToBunnyStreamTus(
-          fileOrBlob,
-          baseTitle,
-          mimeType,
-          idToken,
-          reportProgress
-        );
-      } else if (caps?.bunnyStorage && !caps.expressDisk && !caps.r2) {
-        const edgeMax = Math.min(MAX_BUNNY_EDGE_SINGLE_BYTES, caps.maxEdgeSingleBytes || MAX_BUNNY_EDGE_SINGLE_BYTES);
-        if (fileOrBlob.size <= edgeMax) {
-          serverResult = await uploadSingleBlobWithProgress(
-            fileOrBlob,
-            mediaId,
-            ext,
-            mimeType,
-            idToken,
-            reportProgress
-          );
-        } else if (caps.bunnyStream) {
-          serverResult = await tryUploadToBunnyStreamTus(
-            fileOrBlob,
-            baseTitle,
-            mimeType,
-            idToken,
-            reportProgress
-          );
-        } else {
-          serverResult = {
-            url: null,
-            status: 413,
-            errorMessage:
-              'Bunny Storage দিয়ে একবারে সর্বোচ্চ ৯০ MB পর্যন্ত আপলোড করা যায়। বড় (২ ঘণ্টা/২ GB) ভিডিওর জন্য Bunny Stream অথবা Cloudflare R2 চালু করুন।',
-          };
-        }
-      } else {
-        serverResult = await tryUploadToExpressServer(
-          fileOrBlob,
-          mediaId,
-          ext,
-          mimeType,
-          idToken,
-          reportProgress,
-          caps
-        );
-      }
+  if (shouldUseBunnyStreamTus) {
+    serverResult = await tryUploadToBunnyStreamTus(
+      fileOrBlob,
+      baseTitle,
+      mimeType,
+      idToken,
+      reportProgress
+    );
+  } else if (idToken && caps?.bunnyStorage && !caps.expressDisk && !caps.r2) {
+    const edgeMax = Math.min(MAX_BUNNY_EDGE_SINGLE_BYTES, caps.maxEdgeSingleBytes || MAX_BUNNY_EDGE_SINGLE_BYTES);
+    if (fileOrBlob.size <= edgeMax) {
+      serverResult = await uploadSingleBlobWithProgress(
+        fileOrBlob,
+        mediaId,
+        ext,
+        mimeType,
+        idToken,
+        reportProgress
+      );
+    } else if (caps.bunnyStream) {
+      serverResult = await tryUploadToBunnyStreamTus(
+        fileOrBlob,
+        baseTitle,
+        mimeType,
+        idToken,
+        reportProgress
+      );
+    } else {
+      serverResult = {
+        url: null,
+        status: 413,
+        errorMessage:
+          'Bunny Storage দিয়ে একবারে সর্বোচ্চ ৯০ MB পর্যন্ত আপলোড করা যায়। বড় (২ ঘণ্টা/২ GB) ভিডিওর জন্য Bunny Stream অথবা Cloudflare R2 চালু করুন।',
+      };
+    }
+  } else {
+    serverResult = await tryUploadToExpressServer(
+      fileOrBlob,
+      mediaId,
+      ext,
+      mimeType,
+      idToken,
+      reportProgress,
+      caps
+    );
+  }
 
-      if (serverResult.url) {
-        const isBunnyPlayer = isBunnyEmbedUrl(serverResult.url);
-        if (!isBunnyPlayer) {
-          cacheUploadedLocalUrl(serverResult.url);
-          if (fileOrBlob.size <= 18 * 1024 * 1024) {
-            void tryReplicateToFirestoreChunks(fileOrBlob, mediaId, mimeType, user.uid);
-          }
-        }
-
-        reportProgress(100);
-        return serverResult.url;
-      }
-
-      if (shouldUseBunnyStreamTus) {
-        console.error('[Bunny Stream] Upload failed:', {
-          status: serverResult.status,
-          code: serverResult.code,
-          errorMessage: serverResult.errorMessage,
-        });
+  if (serverResult.url) {
+    const isBunnyPlayer = isBunnyEmbedUrl(serverResult.url);
+    if (!isBunnyPlayer) {
+      cacheUploadedLocalUrl(serverResult.url);
+      if (user && fileOrBlob.size <= 18 * 1024 * 1024) {
+        void tryReplicateToFirestoreChunks(fileOrBlob, mediaId, mimeType, user.uid);
       }
     }
 
+    reportProgress(100);
+    return serverResult.url;
+  }
+
+  if (shouldUseBunnyStreamTus) {
+    console.error('[Bunny Stream] Upload failed:', {
+      status: serverResult.status,
+      code: serverResult.code,
+      errorMessage: serverResult.errorMessage,
+    });
+  }
+
+  if (user) {
     // Fallback 1: Firebase Storage (when bucket exists)
     storageResult = await tryUploadToFirebaseStorage(
       fileOrBlob,

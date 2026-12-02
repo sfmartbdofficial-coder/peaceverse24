@@ -50,6 +50,7 @@ import {
   X,
   Bookmark,
   User,
+  Clapperboard,
 } from 'lucide-react';
 import {
   BackgroundMusicTrack,
@@ -86,6 +87,7 @@ import { sanitizeInput } from '../../utils/security';
 import { CHANNEL_TYPE_OPTIONS, getChannelTypeOption } from '../../utils/channelTypes';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 import { YtJamendoMusicModal } from './YtJamendoMusicModal';
+import { PeaceStudioWorkspace, PeaceStudioSection } from './PeaceStudioWorkspace';
 
 export type StudioTab = 'upload' | 'videos' | 'wallet' | 'nid' | 'safety' | 'settings';
 
@@ -112,7 +114,7 @@ interface YtStudioProfileViewProps {
   onDeleteVideo?: (post: PostItem) => void;
   onUpdatePost?: (postId: string, patch: Partial<PostItem>) => void;
   onPostCreated?: (post: PostItem) => Promise<void> | void;
-  onOpenUploadModal?: (kind: 'video' | 'short') => void;
+  onOpenUploadModal?: (kind: 'video' | 'short' | 'choose') => void;
   onGoLive?: () => void;
   onGoLiveWithType?: (type: PeaceLiveType) => void;
   onShareChannel?: (profile: UserProfile) => void;
@@ -218,6 +220,12 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [channelViewOpen, setChannelViewOpen] = useState<boolean>(
     () => Boolean(userProfile.isCreator && initialTab !== 'settings' && initialTab !== 'nid')
   );
+  const [peaceStudioOpen, setPeaceStudioOpen] = useState(false);
+  const [peaceStudioSection, setPeaceStudioSection] = useState<PeaceStudioSection>('dashboard');
+  const openPeaceStudio = (section: PeaceStudioSection = 'dashboard') => {
+    setPeaceStudioSection(section);
+    setPeaceStudioOpen(true);
+  };
   const [channelSectionTab, setChannelSectionTab] = useState<
     'videos' | 'shorts' | 'lives' | 'uploads' | 'subscribers' | 'gifts' | 'settings'
   >('videos');
@@ -364,8 +372,12 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 
   React.useEffect(() => {
     setActiveTab(initialTab);
+    if (!hasChannel) {
+      setPeaceStudioOpen(false);
+    }
     if (initialTab === 'settings' || initialTab === 'nid' || initialTab === 'upload') {
       setChannelViewOpen(false);
+      setPeaceStudioOpen(false);
     } else if (hasChannel) {
       setChannelViewOpen(true);
     } else {
@@ -1126,6 +1138,49 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   };
 
   // =========================================================================
+  // FULL "PEACE STUDIO" WORKSPACE (Dashboard, Content, Analytics, Comments, Subtitles, Copyright, Earn, Customization, Audio, Settings)
+  // =========================================================================
+  if (peaceStudioOpen && hasChannel) {
+    return (
+      <PeaceStudioWorkspace
+        userProfile={userProfile}
+        myPosts={myPosts}
+        liveHistory={liveHistory}
+        mySubscribers={mySubscribers}
+        giftHistory={giftHistory}
+        blockedCreatorIds={blockedCreatorIds}
+        initialSection={peaceStudioSection}
+        onBackToChannel={() => {
+          setPeaceStudioOpen(false);
+          setChannelViewOpen(true);
+        }}
+        onBackToFeed={() => {
+          setPeaceStudioOpen(false);
+          onBack();
+        }}
+        onWatchVideo={onWatchVideo}
+        onOpenUploadModal={onOpenUploadModal}
+        onGoLive={onGoLive}
+        onGoLiveWithType={onGoLiveWithType}
+        onUpdatePost={onUpdatePost}
+        onDeleteVideo={onDeleteVideo}
+        onUpdateChannel={onUpdateChannel}
+        onSaveNidVerification={onSaveNidVerification}
+        onOpenWallet={onOpenWallet}
+        onShareChannel={onShareChannel}
+        onUnblockCreator={onUnblockCreator}
+        onBlockCreator={onBlockCreator}
+        onUploadSoloLive={onUploadSoloLive}
+        onRefreshLiveHistory={() => setLiveHistory(getLiveHistoryList(userProfile.id))}
+        onDeleteChannel={onDeleteChannel}
+        onOpenLegalTab={onOpenLegalTab}
+        onInstallApp={onInstallApp}
+        isAppInstalled={isAppInstalled}
+      />
+    );
+  }
+
+  // =========================================================================
   // FULL CHANNEL A–I VIEW ("My Channel" — Profile, Dashboard, Uploads, Live, Subscribers, Gifts, Settings)
   // =========================================================================
   if (channelViewOpen && hasChannel) {
@@ -1136,7 +1191,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     return (
       <div className="max-w-4xl mx-auto pb-24 px-3 sm:px-5 pt-4 space-y-4">
         <div className="bg-white border border-zinc-200 rounded-3xl overflow-hidden shadow-xs">
-          {/* Top Bar: Main ID Switcher + Creator Studio + Upload */}
+          {/* Top Bar: Main ID Switcher + Peace studio + Live + Upload */}
           <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between gap-2 flex-wrap">
             <button
               type="button"
@@ -1147,12 +1202,20 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               className="h-9 px-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 text-zinc-800 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Main ID / Studio</span>
+              <span>Main ID</span>
             </button>
             <span className="text-xs font-extrabold text-[#16A34A] uppercase tracking-wider">
               My Channel
             </span>
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openPeaceStudio('dashboard')}
+                className="h-9 px-3.5 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <Clapperboard className="w-3.5 h-3.5" />
+                <span>Peace studio</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowLiveOptionsSheet((v) => !v)}
@@ -1296,8 +1359,17 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               </div>
             </div>
 
-            {/* Action Buttons: Edit Channel | Share Channel | Analytics | Bell Preview */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {/* Action Buttons: Peace studio | Edit Channel | Share Channel | Analytics | Bell Preview */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <button
+                type="button"
+                onClick={() => openPeaceStudio('dashboard')}
+                className="col-span-2 sm:col-span-1 h-10 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+              >
+                <Clapperboard className="w-3.5 h-3.5" />
+                <span>Peace studio</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1325,14 +1397,10 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => setChannelAnalyticsOpen((v) => !v)}
-                className={`h-10 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                  channelAnalyticsOpen
-                    ? 'bg-zinc-950 text-white'
-                    : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-900'
-                }`}
+                onClick={() => openPeaceStudio('analytics')}
+                className="h-10 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                <BarChart3 className="w-4 h-4" />
+                <BarChart3 className="w-4 h-4 text-[#16A34A]" />
                 <span>Analytics</span>
               </button>
 
@@ -2173,17 +2241,27 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           </div>
         </div>
 
-        {/* YouTube-Style Two Equal Buttons: [View channel / Create Channel] + [Coins & Wallet] */}
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* Action Buttons: [View channel + Peace studio / Create Channel] + [Coins & Wallet] */}
+        <div className={`grid gap-2.5 ${hasChannel ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'}`}>
           {hasChannel ? (
-            <button
-              type="button"
-              onClick={() => setChannelViewOpen(true)}
-              className="h-11 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-            >
-              <Tv className="w-4 h-4" />
-              <span>View channel</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setChannelViewOpen(true)}
+                className="h-11 px-4 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Tv className="w-4 h-4" />
+                <span>View channel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openPeaceStudio('dashboard')}
+                className="h-11 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Clapperboard className="w-4 h-4" />
+                <span>Peace studio</span>
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -2201,7 +2279,9 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           <button
             type="button"
             onClick={onOpenWallet}
-            className="h-11 px-4 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+            className={`h-11 px-4 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer ${
+              hasChannel ? 'col-span-2 sm:col-span-1' : ''
+            }`}
           >
             <Coins className="w-4 h-4 text-[#16A34A]" />
             <span>Coins &amp; Wallet</span>
@@ -2257,8 +2337,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           [
             {
               id: 'videos' as StudioTab,
-              label: hasChannel ? 'Creator Studio' : 'Subscriptions & Saved',
-              icon: hasChannel ? LayoutDashboard : Bookmark,
+              label: hasChannel ? 'Peace studio' : 'Subscriptions & Saved',
+              icon: hasChannel ? Clapperboard : Bookmark,
               isActive:
                 activeTab === 'videos' ||
                 activeTab === 'upload' ||
@@ -2459,26 +2539,116 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         </div>
       )}
 
-      {/* ALL YOUTUBE STUDIO OPTIONS GRID (Shown ONLY AFTER Channel is created) */}
+      {/* PEACE STUDIO WORKBENCH SHORTCUTS (Shown ONLY AFTER Channel is created) */}
       {hasChannel && activeTab !== 'safety' && activeTab !== 'settings' && (
         <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xs">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-[#DC2626] text-white flex items-center justify-center shrink-0">
-                <LayoutDashboard className="w-4 h-4" />
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-[#16A34A] text-white flex items-center justify-center shrink-0">
+                <Clapperboard className="w-4 h-4" />
               </span>
               <div>
                 <h2 className="text-sm sm:text-base font-extrabold text-zinc-950">
-                  Peaceverse24 Creator Studio
+                  Peace studio
                 </h2>
                 <p className="text-[11px] text-zinc-500">
-                  All Peaceverse24 Studio tools in one place · Upload, Content, Analytics, Earn &amp; Live
+                  Dashboard · Content · Analytics · Comments · Subtitles · Copyright · Earn · Customization
                 </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('dashboard')}
+              className="h-9 px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>Open Peace studio</span>
+            </button>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('dashboard')}
+              className="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 hover:border-[#16A34A] text-left transition-all cursor-pointer"
+            >
+              <LayoutDashboard className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Dashboard</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Studio overview</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('content')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-left transition-all cursor-pointer"
+            >
+              <Video className="w-4 h-4 text-zinc-800 mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Content</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">
+                Videos, Shorts, Playlists ({myPosts.length})
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('analytics')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#16A34A] text-left transition-all cursor-pointer"
+            >
+              <BarChart3 className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Analytics</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">{totalViews.toLocaleString()} Views</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('comments')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-left transition-all cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Comments</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">{totalChannelComments} Replies &amp; Pin</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('subtitles')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-left transition-all cursor-pointer"
+            >
+              <FileText className="w-4 h-4 text-zinc-800 mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Subtitles</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Captions &amp; Transcript</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('earn')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#16A34A] text-left transition-all cursor-pointer"
+            >
+              <Coins className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Earn</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Coins &amp; 60% Beans</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('customization')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-left transition-all cursor-pointer"
+            >
+              <Pencil className="w-4 h-4 text-zinc-700 mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Customization</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Branding, Layout, Bio</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPeaceStudio('audio')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#16A34A] text-left transition-all cursor-pointer"
+            >
+              <Music className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Audio library</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Halal Audio &amp; Stock</p>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -2488,101 +2658,12 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
                 activeTab === 'upload'
                   ? 'bg-red-50 border-[#DC2626] ring-1 ring-[#DC2626]'
-                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
+                  : 'bg-zinc-50 border-zinc-200 hover:border-[#DC2626]'
               }`}
             >
               <Upload className="w-4 h-4 text-[#DC2626] mb-1.5" />
               <p className="text-xs font-extrabold text-zinc-950">Upload Video</p>
               <p className="text-[10px] text-zinc-500 mt-0.5">Video &amp; Shorts</p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowStudioAnalytics(false);
-                setActiveTab('videos');
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                activeTab === 'videos' && !showStudioAnalytics
-                  ? 'bg-zinc-950 text-white border-zinc-950'
-                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300 text-zinc-950'
-              }`}
-            >
-              <Video
-                className={`w-4 h-4 mb-1.5 ${
-                  activeTab === 'videos' && !showStudioAnalytics ? 'text-white' : 'text-zinc-800'
-                }`}
-              />
-              <p className="text-xs font-extrabold">Content</p>
-              <p
-                className={`text-[10px] mt-0.5 ${
-                  activeTab === 'videos' && !showStudioAnalytics ? 'text-zinc-300' : 'text-zinc-500'
-                }`}
-              >
-                My Videos ({myPosts.length})
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('videos');
-                setShowStudioAnalytics(true);
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                activeTab === 'videos' && showStudioAnalytics
-                  ? 'bg-emerald-50 border-[#16A34A] ring-1 ring-[#16A34A]'
-                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
-              }`}
-            >
-              <BarChart3 className="w-4 h-4 text-[#16A34A] mb-1.5" />
-              <p className="text-xs font-extrabold text-zinc-950">Analytics</p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">{totalViews.toLocaleString()} Views</p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowStudioAnalytics(false);
-                setActiveTab('wallet');
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                activeTab === 'wallet'
-                  ? 'bg-emerald-50 border-[#16A34A] ring-1 ring-[#16A34A]'
-                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
-              }`}
-            >
-              <Coins className="w-4 h-4 text-[#16A34A] mb-1.5" />
-              <p className="text-xs font-extrabold text-zinc-950">Monetization</p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">Coins &amp; 60% Beans</p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowStudioAnalytics(false);
-                setActiveTab('upload');
-                setShowStockLibrary(true);
-              }}
-              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#16A34A] text-left transition-all cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-[#16A34A] mb-1.5" />
-              <p className="text-xs font-extrabold text-zinc-950">Stock Library</p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">Halal Thumbnails</p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowStudioAnalytics(false);
-                setActiveTab('upload');
-                setShowMusicPicker(true);
-              }}
-              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-[#16A34A] text-left transition-all cursor-pointer"
-            >
-              <Music className="w-4 h-4 text-[#16A34A] mb-1.5" />
-              <p className="text-xs font-extrabold text-zinc-950">Audio / Music</p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">Jamendo Library</p>
             </button>
 
             <button
@@ -2599,47 +2680,22 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                if (!isAuthenticated) {
-                  onOpenAuth?.();
-                  return;
-                }
-                setIsEditingChannel(true);
-                setChannelMsg(null);
-              }}
+              onClick={() => openPeaceStudio('copyright')}
               className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-left transition-all cursor-pointer"
             >
-              <Pencil className="w-4 h-4 text-zinc-700 mb-1.5" />
-              <p className="text-xs font-extrabold text-zinc-950">Customization</p>
-              <p className="text-[10px] text-zinc-500 mt-0.5">Channel &amp; Bio</p>
+              <ShieldCheck className="w-4 h-4 text-[#16A34A] mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Copyright</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Rights &amp; Safety</p>
             </button>
 
             <button
               type="button"
-              onClick={() => {
-                setShowStudioAnalytics(false);
-                setActiveTab('nid');
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer col-span-2 sm:col-span-4 flex items-center justify-between ${
-                activeTab === 'nid'
-                  ? 'bg-emerald-50 border-[#16A34A] ring-1 ring-[#16A34A]'
-                  : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
-              }`}
+              onClick={() => openPeaceStudio('settings')}
+              className="p-3 rounded-2xl border border-zinc-200 bg-zinc-50 hover:border-zinc-400 text-left transition-all cursor-pointer"
             >
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
-                <div>
-                  <p className="text-xs font-extrabold text-zinc-950">
-                    Creator Verification (18+ NID Badge)
-                  </p>
-                  <p className="text-[10px] text-zinc-500">
-                    Optional verification for creator payout &amp; verified badge
-                  </p>
-                </div>
-              </div>
-              <span className="text-[11px] font-bold text-[#16A34A]">
-                {isVerified ? 'Verified' : 'Open'}
-              </span>
+              <Settings className="w-4 h-4 text-zinc-700 mb-1.5" />
+              <p className="text-xs font-extrabold text-zinc-950">Studio Settings</p>
+              <p className="text-[10px] text-zinc-500 mt-0.5">Defaults &amp; 18+ NID</p>
             </button>
           </div>
         </div>
