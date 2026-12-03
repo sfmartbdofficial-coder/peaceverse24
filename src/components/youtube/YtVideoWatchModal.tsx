@@ -23,8 +23,9 @@ import {
   MoreVertical,
   User,
   ExternalLink,
+  TrendingUp,
 } from 'lucide-react';
-import { PostItem, UserProfile } from '../../types';
+import { BoostCampaignRecord, PostItem, UserProfile } from '../../types';
 import { useResolvedMediaUrl, useAttachVideoSrc, isBunnyEmbedUrl } from '../../lib/mediaStorage';
 import { isDefaultGeneratedAvatar } from '../../lib/firebase';
 import {
@@ -35,6 +36,7 @@ import {
 import { isLongYouTubeVideoPost } from '../../utils/videoDuration';
 import { YtCommentsPanel } from './YtCommentsPanel';
 import { PeaceAdSlot } from '../ads/PeaceAdSlot';
+import { BoostedFeedCard } from '../boost/BoostedFeedCard';
 
 interface YtVideoWatchModalProps {
   post: PostItem | null;
@@ -56,6 +58,8 @@ interface YtVideoWatchModalProps {
   onOpenReportBlock: (post: PostItem) => void;
   onDeleteVideo?: (post: PostItem) => void;
   onOpenPremium?: () => void;
+  boostCampaigns?: BoostCampaignRecord[];
+  onOpenBoost?: (post?: PostItem | null) => void;
 }
 
 function formatCompactCount(num?: number): string {
@@ -239,6 +243,8 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   onOpenReportBlock,
   onDeleteVideo,
   onOpenPremium,
+  boostCampaigns = [],
+  onOpenBoost,
 }) => {
   const [bgMusicMuted, setBgMusicMuted] = useState(false);
   const [bgMusicPlaying, setBgMusicPlaying] = useState(false);
@@ -680,6 +686,20 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                 <span>Gift ({post.goldenGiftsAmount || 0})</span>
               </button>
 
+              {onOpenBoost && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBoost(post);
+                  }}
+                  className="h-9 px-3.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-[#16A34A]/30 text-[#15803D] text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <TrendingUp className="w-4 h-4 text-[#16A34A]" />
+                  <span>Boost</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onOpenReportBlock(post)}
@@ -788,20 +808,39 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
             )}
           </div>
 
-          {/* 4.5 Native Sponsored Ad directly below Comments (matches mobile watch layout) */}
+          {/* 4.5 Native Sponsored / Active User Boosted Post directly below Comments */}
           <div className="border-t border-zinc-200">
-            <PeaceAdSlot
-              placement="watch_top"
-              isPremium={Boolean(
-                userProfile.isPremium &&
-                  (!userProfile.premiumExpiresAt ||
-                    Date.parse(userProfile.premiumExpiresAt) > Date.now())
-              )}
-              onUpgradePremium={() => {
-                onClose();
-                onOpenPremium?.();
-              }}
-            />
+            {boostCampaigns[0] ? (
+              <BoostedFeedCard
+                campaign={boostCampaigns[0]}
+                variant="watch"
+                onOpenPost={(pid) => {
+                  const found = relatedPosts.find((r) => r.id === pid);
+                  if (found && onSelectVideo) onSelectVideo(found);
+                }}
+                onOpenBoostModal={
+                  onOpenBoost
+                    ? () => {
+                        onClose();
+                        onOpenBoost(null);
+                      }
+                    : undefined
+                }
+              />
+            ) : (
+              <PeaceAdSlot
+                placement="watch_top"
+                isPremium={Boolean(
+                  userProfile.isPremium &&
+                    (!userProfile.premiumExpiresAt ||
+                      Date.parse(userProfile.premiumExpiresAt) > Date.now())
+                )}
+                onUpgradePremium={() => {
+                  onClose();
+                  onOpenPremium?.();
+                }}
+              />
+            )}
           </div>
 
           {/* 5. Recommended / Up Next 3m+ Videos Feed Directly Underneath with Native In-Feed Ad */}

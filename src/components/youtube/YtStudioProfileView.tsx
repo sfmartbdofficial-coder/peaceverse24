@@ -51,6 +51,7 @@ import {
   Bookmark,
   User,
   Clapperboard,
+  TrendingUp,
 } from 'lucide-react';
 import {
   BackgroundMusicTrack,
@@ -118,6 +119,7 @@ interface YtStudioProfileViewProps {
   onGoLive?: () => void;
   onGoLiveWithType?: (type: PeaceLiveType) => void;
   onShareChannel?: (profile: UserProfile) => void;
+  onPromoteChannel?: () => void;
   onDeleteChannel?: () => Promise<void> | void;
   onUploadSoloLive?: (item: LiveHistoryItem) => void;
   onInstallApp?: () => void;
@@ -205,6 +207,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   onGoLive,
   onGoLiveWithType,
   onShareChannel,
+  onPromoteChannel,
   onDeleteChannel,
   onUploadSoloLive,
   onInstallApp,
@@ -1359,16 +1362,27 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               </div>
             </div>
 
-            {/* Action Buttons: Peace studio | Edit Channel | Share Channel | Analytics | Bell Preview */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {/* Action Buttons: Peace studio | Promote Channel | Edit Channel | Share Channel | Analytics | Bell Preview */}
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
               <button
                 type="button"
                 onClick={() => openPeaceStudio('dashboard')}
-                className="col-span-2 sm:col-span-1 h-10 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                className="h-10 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
               >
                 <Clapperboard className="w-3.5 h-3.5" />
                 <span>Peace studio</span>
               </button>
+
+              {onPromoteChannel && (
+                <button
+                  type="button"
+                  onClick={onPromoteChannel}
+                  className="h-10 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                >
+                  <TrendingUp className="w-3.5 h-3.5 text-[#16A34A]" />
+                  <span>Promote Channel</span>
+                </button>
+              )}
 
               <button
                 type="button"

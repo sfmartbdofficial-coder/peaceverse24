@@ -463,6 +463,68 @@ export const SERVER_PREMIUM_PLANS: ServerPremiumCatalogItem[] = [
   },
 ];
 
+export interface ServerBoostCatalogItem {
+  id: 'boost_starter' | 'boost_growth' | 'boost_viral' | 'boost_mega';
+  kind: 'boost';
+  title: string;
+  titleBn: string;
+  durationDays: number;
+  estimatedReachMin: number;
+  estimatedReachMax: number;
+  bdt: number;
+  usd: number;
+  badge?: string;
+}
+
+export const SERVER_BOOST_PLANS: ServerBoostCatalogItem[] = [
+  {
+    id: 'boost_starter',
+    kind: 'boost',
+    title: 'Starter Boost (3 Days)',
+    titleBn: 'স্টার্টার বুস্ট (৩ দিন)',
+    durationDays: 3,
+    estimatedReachMin: 2500,
+    estimatedReachMax: 6000,
+    bdt: 150,
+    usd: 1.5,
+  },
+  {
+    id: 'boost_growth',
+    kind: 'boost',
+    title: 'Growth Boost (7 Days)',
+    titleBn: 'গ্রোথ বুস্ট (৭ দিন)',
+    durationDays: 7,
+    estimatedReachMin: 8000,
+    estimatedReachMax: 20000,
+    bdt: 450,
+    usd: 4.0,
+    badge: 'Most Popular',
+  },
+  {
+    id: 'boost_viral',
+    kind: 'boost',
+    title: 'Viral Reach (14 Days)',
+    titleBn: 'ভাইরাল রিচ (১৪ দিন)',
+    durationDays: 14,
+    estimatedReachMin: 25000,
+    estimatedReachMax: 60000,
+    bdt: 1200,
+    usd: 10.0,
+  },
+  {
+    id: 'boost_mega',
+    kind: 'boost',
+    title: 'Mega Campaign (30 Days)',
+    titleBn: 'মেগা ক্যাম্পেইন (৩০ দিন)',
+    durationDays: 30,
+    estimatedReachMin: 75000,
+    estimatedReachMax: 180000,
+    bdt: 3000,
+    usd: 25.0,
+    badge: 'Best Reach',
+  },
+];
+
 export function computeLocalPrice(
   bdtAmount: number,
   usdAmount: number,

@@ -13,6 +13,7 @@ import {
   Ban,
   Trash2,
   Music,
+  TrendingUp,
 } from 'lucide-react';
 import { PostItem } from '../../types';
 import { useResolvedMediaUrl, isBunnyEmbedUrl } from '../../lib/mediaStorage';
@@ -28,6 +29,7 @@ interface YtVideoCardProps {
   onShare: (post: PostItem) => void;
   onToggleSave: (postId: string) => void;
   onOpenGift: (post: PostItem) => void;
+  onBoostPost?: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
   onDeleteVideo?: (post: PostItem) => void;
 }
@@ -50,6 +52,7 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
   onShare,
   onToggleSave,
   onOpenGift,
+  onBoostPost,
   onOpenReportBlock,
   onDeleteVideo,
 }) => {
@@ -206,7 +209,20 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
           {menuOpen && (
             <>
               <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 top-9 z-30 w-44 bg-white rounded-xl shadow-xl border border-zinc-200 py-1 text-xs">
+              <div className="absolute right-0 top-9 z-30 w-48 bg-white rounded-xl shadow-xl border border-zinc-200 py-1 text-xs">
+                {onBoostPost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onBoostPost(post);
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left text-[#16A34A] hover:bg-emerald-50 flex items-center gap-2 font-extrabold cursor-pointer border-b border-zinc-100"
+                  >
+                    <TrendingUp className="w-3.5 h-3.5 text-[#16A34A]" />
+                    <span>Boost Post (বুস্ট করুন)</span>
+                  </button>
+                )}
                 {isOwnVideo && onDeleteVideo && (
                   <button
                     type="button"

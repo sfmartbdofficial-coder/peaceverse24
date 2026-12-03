@@ -501,3 +501,64 @@ export interface ContentReportRecord {
   createdAtMillis?: number;
   status?: 'pending' | 'reviewed' | 'resolved';
 }
+
+export type BoostGoalType = 'views' | 'followers' | 'website' | 'whatsapp';
+
+export interface BoostDraftInput {
+  postId?: string;
+  promotionType?: 'post' | 'channel';
+  channelHandle?: string;
+  channelCategory?: string;
+  title: string;
+  mediaType: 'video' | 'image';
+  mediaUrl?: string;
+  thumbnailUrl?: string;
+  advertiserName?: string;
+  advertiserAvatar?: string;
+  hasChannel?: boolean;
+  targetRegion: string;
+  goal: BoostGoalType;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}
+
+export interface BoostCampaignRecord {
+  id: string;
+  tranId: string;
+  planId: 'boost_starter' | 'boost_growth' | 'boost_viral' | 'boost_mega';
+  userId: string;
+  advertiserName: string;
+  advertiserAvatar?: string;
+  hasChannel: boolean;
+  promotionType?: 'post' | 'channel';
+  channelHandle?: string;
+  channelCategory?: string;
+  postId?: string;
+  title: string;
+  mediaType: 'video' | 'image';
+  mediaUrl?: string;
+  thumbnailUrl?: string;
+  targetRegion: string;
+  goal: BoostGoalType;
+  ctaLabel: string;
+  ctaUrl?: string;
+  gateway: 'aamarpay' | 'paddle';
+  countryCode: string;
+  currency: string;
+  amountPaid: number;
+  formattedAmount: string;
+  durationDays: number;
+  estimatedReachMin: number;
+  estimatedReachMax: number;
+  impressions: number;
+  reach?: number;
+  videoViews?: number;
+  clicks: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  follows?: number;
+  status: 'active' | 'paused' | 'ended';
+  createdAt: string;
+  expiresAt: string;
+}

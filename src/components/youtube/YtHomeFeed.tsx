@@ -10,13 +10,16 @@ import {
   BadgeCheck,
   Loader2,
   X,
+  TrendingUp,
+  MoreVertical,
 } from 'lucide-react';
-import { PeaceLiveRoom, PostItem, SearchedUserProfile } from '../../types';
+import { BoostCampaignRecord, PeaceLiveRoom, PostItem, SearchedUserProfile } from '../../types';
 import { YtVideoCard } from './YtVideoCard';
 import { isTargetFollowedLocally } from '../../lib/firebase';
 import { useResolvedMediaUrl } from '../../lib/mediaStorage';
 import { isShortDurationPost } from '../../utils/videoDuration';
 import { PeaceAdSlot } from '../ads/PeaceAdSlot';
+import { BoostedFeedCard } from '../boost/BoostedFeedCard';
 
 interface YtHomeFeedProps {
   posts: PostItem[];
@@ -48,6 +51,8 @@ interface YtHomeFeedProps {
   onClearSearch?: () => void;
   isPremium?: boolean;
   onOpenPremium?: () => void;
+  boostCampaigns?: BoostCampaignRecord[];
+  onOpenBoost?: (post?: PostItem | null) => void;
 }
 
 const CATEGORIES = [
@@ -112,6 +117,69 @@ const ShortShelfCard: React.FC<{
   );
 };
 
+const ShortGridTileCard: React.FC<{
+  post: PostItem;
+  onClick: () => void;
+  onMore?: (post: PostItem) => void;
+}> = ({ post, onClick, onMore }) => {
+  const thumb = useResolvedMediaUrl(
+    post.thumbnailUrl || (post.mediaType === 'image' ? post.mediaUrl : undefined)
+  );
+  const media = useResolvedMediaUrl(post.mediaUrl);
+
+  return (
+    <div className="relative aspect-[9/14] rounded-xl overflow-hidden bg-zinc-900 group border border-zinc-200/70">
+      <button
+        type="button"
+        onClick={onClick}
+        className="w-full h-full block text-left cursor-pointer"
+      >
+        {thumb ? (
+          <img
+            src={thumb}
+            alt={post.contentBangla}
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            loading="lazy"
+          />
+        ) : media && !media.includes('iframe.mediadelivery.net') ? (
+          <video
+            src={media}
+            muted
+            playsInline
+            preload="metadata"
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-b from-emerald-900 via-zinc-900 to-black flex items-center justify-center">
+            <Play className="w-8 h-8 text-white fill-white opacity-90" />
+          </div>
+        )}
+
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent" />
+        <div className="absolute bottom-2.5 inset-x-2.5">
+          <p className="text-[13px] font-bold text-white line-clamp-2 leading-snug drop-shadow-sm">
+            {post.contentBangla || 'Peace Short'}
+          </p>
+        </div>
+      </button>
+
+      {onMore && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMore(post);
+          }}
+          aria-label="Short options"
+          className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/35 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer transition-colors"
+        >
+          <MoreVertical className="w-4 h-4" />
+        </button>
+      )}
+    </div>
+  );
+};
+
 export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   posts,
   liveRooms = [],
@@ -142,6 +210,8 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onClearSearch,
   isPremium = false,
   onOpenPremium,
+  boostCampaigns = [],
+  onOpenBoost,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
@@ -227,10 +297,53 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
     return unblockedVideoPosts.filter((p) => isShortDurationPost(p));
   }, [unblockedVideoPosts]);
 
-  // 3m+ (> 180s) -> YouTube-style Long Video
+  // 3m+ (> 180s) -> YouTube-style Long Video ranked by Native Peaceverse Smart Feed Algorithm
+  // (Engagement + Watch Views + Creator Follow Affinity + Time-Decay Freshness — 0 external servers required)
   const mainVideos = useMemo(() => {
-    return unblockedVideoPosts.filter((p) => !isShortDurationPost(p));
-  }, [unblockedVideoPosts]);
+    void followsTick;
+    const filtered = unblockedVideoPosts.filter((p) => !isShortDurationPost(p));
+    if (isSearchActive) return filtered;
+
+    const nowMs = Date.now();
+    const scoreVideo = (p: PostItem, originalIdx: number): number => {
+      const reactionsScore = (p.reactions?.total || 0) * 2.5;
+      const commentsScore = (p.comments?.length || 0) * 4;
+      const sharesScore = (p.sharesCount || 0) * 5;
+      const viewsScore = Math.log10(Math.max(10, p.viewsCount || 10)) * 6;
+      const isFollowed = isTargetFollowedLocally(p.authorId, p.author.name);
+      const followAffinity = isFollowed ? 18 : 0;
+      const createdMs = p.createdAtMillis || 0;
+      const ageHours = createdMs > 0 ? Math.max(0.2, (nowMs - createdMs) / 3600000) : 24 + originalIdx * 6;
+      const freshnessBoost = 25 / (1 + ageHours / 18);
+      return reactionsScore + commentsScore + sharesScore + viewsScore + followAffinity + freshnessBoost;
+    };
+
+    return filtered
+      .map((post, idx) => ({ post, score: scoreVideo(post, idx) }))
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.post);
+  }, [unblockedVideoPosts, isSearchActive, followsTick]);
+
+  // Split long videos into chunks of 4 so a 2x2 Shorts Grid appears after every 4 videos
+  const videoChunks = useMemo(() => {
+    const chunks: PostItem[][] = [];
+    const CHUNK_SIZE = 4;
+    for (let i = 0; i < mainVideos.length; i += CHUNK_SIZE) {
+      chunks.push(mainVideos.slice(i, i + CHUNK_SIZE));
+    }
+    return chunks;
+  }, [mainVideos]);
+
+  const getShortsBlockForChunk = (chunkIdx: number): PostItem[] => {
+    if (shortsList.length === 0) return [];
+    const count = Math.min(4, shortsList.length);
+    const offset = shortsList.length > 4 ? (chunkIdx * 4 + 4) % shortsList.length : 0;
+    const picked: PostItem[] = [];
+    for (let i = 0; i < count; i++) {
+      picked.push(shortsList[(offset + i) % shortsList.length]);
+    }
+    return picked;
+  };
 
   return (
     <div className="max-w-7xl mx-auto pb-24">
@@ -244,6 +357,16 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
           >
             <Radio className="w-3.5 h-3.5 animate-pulse" />
             <span>Live</span>
+          </button>
+        )}
+        {onOpenBoost && (
+          <button
+            type="button"
+            onClick={() => onOpenBoost(null)}
+            className="h-9 px-3.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 shadow-sm cursor-pointer transition-all active:scale-95"
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Boost</span>
           </button>
         )}
         {CATEGORIES.map((cat) => (
@@ -495,46 +618,188 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
           </div>
         )
       ) : (
-        <div className="sm:px-5 sm:pt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-0 sm:gap-5">
-          {!isSearchActive && (
-            <PeaceAdSlot
-              placement="feed"
-              isPremium={isPremium}
-              onUpgradePremium={onOpenPremium}
-            />
-          )}
-          {mainVideos.map((post, idx) => {
-            void followsTick;
-            const isSub = isTargetFollowedLocally(post.authorId, post.author.name);
-            const isOwn =
-              Boolean(currentUserId && post.authorId && post.authorId === currentUserId) ||
-              Boolean(
-                isAuthenticated &&
-                  currentUserName &&
-                  post.author?.name?.trim().toLowerCase() === currentUserName.trim().toLowerCase()
-              );
-            return (
-              <React.Fragment key={post.id}>
-                <YtVideoCard
-                  post={post}
-                  isSubscribed={isSub}
-                  isOwnVideo={isOwn}
-                  onToggleSubscribe={onToggleSubscribe}
-                  onWatchVideo={onWatchVideo}
-                  onToggleLike={onToggleLike}
-                  onOpenComments={onOpenComments}
-                  onShare={onShare}
-                  onToggleSave={onToggleSave}
-                  onOpenGift={onOpenGift}
-                  onOpenReportBlock={onOpenReportBlock}
-                  onDeleteVideo={onDeleteVideo}
-                />
-                {idx === 3 && (
-                  <PeaceAdSlot
-                    placement="feed"
-                    isPremium={isPremium}
-                    onUpgradePremium={onOpenPremium}
+        <div className="space-y-2 sm:space-y-6">
+          {videoChunks.map((chunk, chunkIdx) => {
+            const blockShorts = getShortsBlockForChunk(chunkIdx);
+            const showShortsAfterChunk =
+              !isSearchActive &&
+              blockShorts.length > 0 &&
+              (chunk.length >= 4 || chunkIdx < videoChunks.length - 1);
+
+            const renderBoostOrAd = (slotIdx: 0 | 1) => {
+              const camp = boostCampaigns[slotIdx];
+              if (camp) {
+                return (
+                  <BoostedFeedCard
+                    campaign={camp}
+                    variant="feed"
+                    isChannelFollowed={isTargetFollowedLocally(camp.userId, camp.advertiserName)}
+                    onOpenPost={(pid) => {
+                      const found = posts.find((p) => p.id === pid);
+                      if (found) onWatchVideo(found);
+                    }}
+                    onOpenChannel={(c) =>
+                      onOpenUserProfile?.({
+                        id: c.userId,
+                        uid: c.userId,
+                        displayName: c.advertiserName,
+                        username: c.channelHandle,
+                        avatar: c.advertiserAvatar || '/icon-192.png',
+                        bio: c.title,
+                        verified: false,
+                        allowFriendRequests: false,
+                      })
+                    }
+                    onFollowChannel={(c) => {
+                      const wasFollowed = isTargetFollowedLocally(c.userId, c.advertiserName);
+                      onToggleSubscribe({
+                        id: `boost-chan-${c.id}`,
+                        authorId: c.userId,
+                        author: {
+                          name: c.advertiserName,
+                          avatar: c.advertiserAvatar || '/icon-192.png',
+                          verified: false,
+                        },
+                        timeAgo: 'Now',
+                        isPublic: true,
+                        contentBangla: c.title,
+                        mediaType: 'none',
+                        category: 'Community',
+                        reactions: {
+                          total: 0,
+                          likeCount: 0,
+                          loveCount: 0,
+                          subhanallahCount: 0,
+                          mashaallahCount: 0,
+                        },
+                        comments: [],
+                        sharesCount: 0,
+                        isSaved: false,
+                      });
+                      if (!wasFollowed) {
+                        fetch('/api/boosts/track-engagement', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ campaignId: c.id, event: 'follow' }),
+                        }).catch(() => {});
+                      }
+                    }}
+                    onWatchCampaign={(c) =>
+                      onWatchVideo({
+                        id: c.id,
+                        authorId: c.userId,
+                        author: {
+                          name: c.advertiserName,
+                          avatar: c.advertiserAvatar || '/icon-192.png',
+                          verified: false,
+                          subtitle: `Sponsored · ${c.targetRegion}`,
+                        },
+                        timeAgo: 'Sponsored',
+                        isPublic: true,
+                        contentBangla: c.title,
+                        mediaType: c.mediaType,
+                        mediaUrl: c.mediaUrl,
+                        thumbnailUrl: c.thumbnailUrl,
+                        category: 'Community',
+                        reactions: {
+                          total: 0,
+                          likeCount: 0,
+                          loveCount: 0,
+                          subhanallahCount: 0,
+                          mashaallahCount: 0,
+                        },
+                        comments: [],
+                        sharesCount: 0,
+                        viewsCount: c.impressions,
+                      })
+                    }
+                    onOpenBoostModal={onOpenBoost ? () => onOpenBoost(null) : undefined}
                   />
+                );
+              }
+              return (
+                <PeaceAdSlot
+                  placement="feed"
+                  isPremium={isPremium}
+                  onUpgradePremium={onOpenPremium}
+                />
+              );
+            };
+
+            return (
+              <React.Fragment key={`video-chunk-${chunkIdx}`}>
+                <div className="sm:px-5 sm:pt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-0 sm:gap-5">
+                  {chunkIdx === 0 && !isSearchActive && renderBoostOrAd(0)}
+                  {chunk.map((post, idxInChunk) => {
+                    void followsTick;
+                    const isSub = isTargetFollowedLocally(post.authorId, post.author.name);
+                    const isOwn =
+                      Boolean(currentUserId && post.authorId && post.authorId === currentUserId) ||
+                      Boolean(
+                        isAuthenticated &&
+                          currentUserName &&
+                          post.author?.name?.trim().toLowerCase() ===
+                            currentUserName.trim().toLowerCase()
+                      );
+                    return (
+                      <React.Fragment key={post.id}>
+                        <YtVideoCard
+                          post={post}
+                          isSubscribed={isSub}
+                          isOwnVideo={isOwn}
+                          onToggleSubscribe={onToggleSubscribe}
+                          onWatchVideo={onWatchVideo}
+                          onToggleLike={onToggleLike}
+                          onOpenComments={onOpenComments}
+                          onShare={onShare}
+                          onToggleSave={onToggleSave}
+                          onOpenGift={onOpenGift}
+                          onBoostPost={onOpenBoost ? (p) => onOpenBoost(p) : undefined}
+                          onOpenReportBlock={onOpenReportBlock}
+                          onDeleteVideo={onDeleteVideo}
+                        />
+                        {chunkIdx === 0 &&
+                          idxInChunk === chunk.length - 1 &&
+                          !isSearchActive &&
+                          renderBoostOrAd(1)}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+
+                {/* Interleaved YouTube-style 2x2 Shorts Grid Block after every 4 long videos */}
+                {showShortsAfterChunk && (
+                  <section className="px-2.5 sm:px-5 py-3.5 border-y border-zinc-200/80 bg-white">
+                    <div className="flex items-center justify-between mb-3 px-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="w-7 h-7 rounded-lg bg-[#DC2626] text-white flex items-center justify-center">
+                          <Film className="w-4 h-4" />
+                        </span>
+                        <h2 className="text-base sm:text-lg font-extrabold text-zinc-950 tracking-tight">
+                          Shorts
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenShortsAt(blockShorts[0]?.id)}
+                        className="text-xs font-bold text-[#16A34A] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <span>Watch all</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-3">
+                      {blockShorts.map((shortPost) => (
+                        <ShortGridTileCard
+                          key={`grid-chunk-${chunkIdx}-${shortPost.id}`}
+                          post={shortPost}
+                          onClick={() => onOpenShortsAt(shortPost.id)}
+                          onMore={(sp) => onShare(sp)}
+                        />
+                      ))}
+                    </div>
+                  </section>
                 )}
               </React.Fragment>
             );

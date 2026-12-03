@@ -17,6 +17,7 @@ import {
   Volume2,
   ShieldCheck,
   Users,
+  TrendingUp,
 } from 'lucide-react';
 import { BackgroundMusicTrack, PeaceLiveType, PostItem, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
@@ -31,6 +32,7 @@ interface YtUploadModalProps {
   onClose: () => void;
   onPostCreated: (post: PostItem) => Promise<void> | void;
   onSelectGoLive: (mode?: PeaceLiveType) => void;
+  onOpenBoost?: () => void;
 }
 
 const CATEGORY_MAP: Record<string, PostItem['category']> = {
@@ -76,6 +78,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
   onClose,
   onPostCreated,
   onSelectGoLive,
+  onOpenBoost,
 }) => {
   const [step, setStep] = useState<'choose' | 'video' | 'short'>(initialMode);
   const [title, setTitle] = useState('');
@@ -388,9 +391,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 <Video className="w-6 h-6" />
               </span>
               <div>
-                <p className="text-sm font-extrabold text-zinc-950">Upload Video (3m+)</p>
+                <p className="text-sm font-extrabold text-zinc-950">Upload Video or Photo</p>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  3m+ ভিডিও হোম ফিডে ফুল-প্লেয়ারে দেখা যাবে · 1s–3m হলে অটো Short হবে
+                  ভিডিও বা ছবি আপলোড করুন · পাবলিশের সাথে সাথেই Boost অপশন পাবেন
                 </p>
               </div>
             </button>
@@ -429,6 +432,29 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 </p>
               </div>
             </button>
+
+            {onOpenBoost && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenBoost();
+                }}
+                className="w-full p-4 rounded-2xl border border-[#16A34A]/35 bg-white hover:bg-emerald-50/60 flex items-center gap-4 text-left transition-all cursor-pointer"
+              >
+                <span className="w-12 h-12 rounded-2xl bg-[#16A34A] text-white flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-6 h-6" />
+                </span>
+                <div>
+                  <p className="text-sm font-extrabold text-zinc-950">
+                    Boost Photo or Video (No Channel Needed)
+                  </p>
+                  <p className="text-xs text-zinc-600 mt-0.5">
+                    সরাসরি ছবি/ভিডিও প্রমোট করুন · দেশ অনুযায়ী লোকাল কারেন্সি সাপোর্ট
+                  </p>
+                </div>
+              </button>
+            )}
           </div>
         ) : (
           /* Step 2: Easy Upload Form + Right-Side Stock Library Sidebar */

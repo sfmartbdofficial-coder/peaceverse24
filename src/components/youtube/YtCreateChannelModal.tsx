@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Globe,
   MessageCircle,
+  TrendingUp,
 } from 'lucide-react';
 import { ChannelTypeId, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
@@ -33,6 +34,7 @@ interface YtCreateChannelModalProps {
   onClose: () => void;
   onSaveChannel: (updated: UserProfile) => Promise<void> | void;
   onSaveAndUpload?: (updated: UserProfile) => Promise<void> | void;
+  onBoostWithoutChannel?: () => void;
 }
 
 function toSafeHandle(raw: string, fallbackName: string): string {
@@ -72,6 +74,7 @@ export const YtCreateChannelModal: React.FC<YtCreateChannelModalProps> = ({
   onClose,
   onSaveChannel,
   onSaveAndUpload,
+  onBoostWithoutChannel,
 }) => {
   const [step, setStep] = useState<'select_type' | 'details'>('select_type');
   const [channelType, setChannelType] = useState<ChannelTypeId>(
@@ -266,6 +269,32 @@ export const YtCreateChannelModal: React.FC<YtCreateChannelModalProps> = ({
                   <span className="truncate font-semibold">{userProfile.email}</span>
                 </div>
               </div>
+            )}
+
+            {onBoostWithoutChannel && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onBoostWithoutChannel();
+                }}
+                className="w-full p-3.5 rounded-2xl border border-[#16A34A]/35 bg-emerald-50/80 hover:bg-emerald-100/70 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-10 h-10 rounded-xl bg-[#16A34A] text-white flex items-center justify-center shrink-0">
+                    <TrendingUp className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-zinc-950">
+                      চ্যানেল ছাড়াই ছবি / ভিডিও Boost করুন
+                    </p>
+                    <p className="text-[11px] text-zinc-600 mt-0.5 truncate">
+                      চ্যানেল না খুলেও লোকাল কারেন্সিতে সরাসরি পোস্ট প্রমোট করুন
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#16A34A] shrink-0" />
+              </button>
             )}
 
             <div className="space-y-2.5">

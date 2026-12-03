@@ -8,12 +8,18 @@ import {
 } from './adminHub';
 import {
   GLOBAL_CURRENCY_COUNTRIES,
+  SERVER_BOOST_PLANS,
   SERVER_COIN_ITEMS,
   SERVER_PREMIUM_PLANS,
   computeLocalPrice,
   formatCurrencyAmount,
   resolveCountryCurrencyProfile,
 } from '../src/data/paymentCatalog';
+import type {
+  BoostCampaignRecord,
+  BoostDraftInput,
+  BoostGoalType,
+} from '../src/types';
 
 export interface PaymentOrderRecord {
   tranId: string;
@@ -30,10 +36,15 @@ export interface PaymentOrderRecord {
   chargeCurrency: string;
   chargeAmount: number;
   itemId: string;
-  kind: 'coins' | 'premium';
+  kind: 'coins' | 'premium' | 'boost';
   coinsToCredit: number;
   premiumPlanId?: 'premium_monthly' | 'premium_annual';
   premiumDays?: number;
+  boostPlanId?: 'boost_starter' | 'boost_growth' | 'boost_viral' | 'boost_mega';
+  boostDurationDays?: number;
+  boostEstimatedReachMin?: number;
+  boostEstimatedReachMax?: number;
+  boostDraft?: BoostDraftInput;
   paddleTransactionId?: string;
   createdAt: string;
   paidAt?: string;
@@ -42,6 +53,7 @@ export interface PaymentOrderRecord {
 
 const DATA_DIR = path.resolve(process.cwd(), '.peaceverse-data');
 const ORDERS_FILE = path.join(DATA_DIR, 'payment-orders.json');
+const BOOSTS_FILE = path.join(DATA_DIR, 'boost-campaigns.json');
 const RUNTIME_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 
 function getPreviewSigningKey(): string {
@@ -114,6 +126,173 @@ function sanitizeSafeString(input: unknown, maxLen = 120): string {
     .slice(0, maxLen);
 }
 
+function sanitizeSafeHttpUrl(input: unknown, maxLen = 500): string {
+  const raw = sanitizeSafeString(input, maxLen);
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString().slice(0, maxLen);
+      }
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+function sanitizeSafeMediaUrl(input: unknown, maxLen = 400000): string {
+  const raw = String(input ?? '').trim();
+  if (!raw || raw.length > maxLen) return '';
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString();
+      }
+    } catch {
+      return '';
+    }
+  }
+  if (/^\/[a-zA-Z0-9._\-\/]+$/.test(raw)) return raw;
+  if (/^idb:\/\/[a-zA-Z0-9._\-]+$/.test(raw)) return raw;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
+    return raw;
+  }
+  return '';
+}
+
+function sanitizeBoostDraft(raw: any, fallbackUserName: string): BoostDraftInput | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const title = sanitizeSafeString(raw.title || 'Peaceverse24 Promoted Post', 140) || 'Peaceverse24 Promoted Post';
+  const mediaType = raw.mediaType === 'image' ? 'image' : 'video';
+  const goalRaw = sanitizeSafeString(raw.goal || 'views', 24);
+  const allowedGoals: BoostGoalType[] = ['views', 'followers', 'website', 'whatsapp'];
+  const goal: BoostGoalType = allowedGoals.includes(goalRaw as BoostGoalType)
+    ? (goalRaw as BoostGoalType)
+    : 'views';
+
+  const promotionType: 'post' | 'channel' = raw.promotionType === 'channel' ? 'channel' : 'post';
+  const channelHandle = sanitizeSafeString(raw.channelHandle || '', 60)
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  const channelCategory = sanitizeSafeString(raw.channelCategory || '', 48);
+
+  return {
+    postId: sanitizeSafeString(raw.postId || '', 120) || undefined,
+    promotionType,
+    channelHandle: channelHandle || undefined,
+    channelCategory: channelCategory || undefined,
+    title,
+    mediaType,
+    mediaUrl: sanitizeSafeMediaUrl(raw.mediaUrl) || undefined,
+    thumbnailUrl: sanitizeSafeMediaUrl(raw.thumbnailUrl) || undefined,
+    advertiserName: sanitizeSafeString(raw.advertiserName || fallbackUserName || 'Peaceverse24 Member', 80),
+    advertiserAvatar: sanitizeSafeMediaUrl(raw.advertiserAvatar, 2000) || undefined,
+    hasChannel: Boolean(raw.hasChannel || promotionType === 'channel'),
+    targetRegion: sanitizeSafeString(raw.targetRegion || 'Worldwide', 64) || 'Worldwide',
+    goal,
+    ctaLabel: sanitizeSafeString(raw.ctaLabel || (promotionType === 'channel' ? 'Visit Channel' : mediaType === 'video' ? 'Watch Video' : 'Learn More'), 32) || 'Watch Video',
+    ctaUrl: sanitizeSafeHttpUrl(raw.ctaUrl) || undefined,
+  };
+}
+
+let boostsMemory: Map<string, BoostCampaignRecord> | null = null;
+
+function readBoostsMap(): Map<string, BoostCampaignRecord> {
+  if (boostsMemory) return boostsMemory;
+  const map = new Map<string, BoostCampaignRecord>();
+  try {
+    if (fs.existsSync(BOOSTS_FILE)) {
+      const raw = fs.readFileSync(BOOSTS_FILE, 'utf8');
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (item && typeof item.id === 'string') {
+            map.set(item.id, item);
+          }
+        }
+      }
+    }
+  } catch {}
+  boostsMemory = map;
+  return map;
+}
+
+function saveBoostCampaign(campaign: BoostCampaignRecord): void {
+  const map = readBoostsMap();
+  map.set(campaign.id, campaign);
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    }
+    const list = Array.from(map.values()).slice(-300);
+    fs.writeFileSync(BOOSTS_FILE, JSON.stringify(list, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (err) {
+    console.warn('Boost campaign persistence notice:', (err as Error)?.message || err);
+  }
+}
+
+function activateBoostCampaignFromOrder(order: PaymentOrderRecord): BoostCampaignRecord | null {
+  if (order.kind !== 'boost' || !order.boostPlanId) return null;
+  const boosts = readBoostsMap();
+  for (const existing of boosts.values()) {
+    if (existing.tranId === order.tranId) {
+      return existing;
+    }
+  }
+  const draft = order.boostDraft;
+  const days = Math.max(1, Number(order.boostDurationDays || 7));
+  const nowMs = Date.now();
+  const expiresMs = nowMs + days * 24 * 60 * 60 * 1000;
+  const campaign: BoostCampaignRecord = {
+    id: `boost_${order.tranId}`,
+    tranId: order.tranId,
+    planId: order.boostPlanId,
+    userId: order.userId,
+    advertiserName: draft?.advertiserName || order.userName || 'Peaceverse24 Member',
+    advertiserAvatar: draft?.advertiserAvatar,
+    hasChannel: Boolean(draft?.hasChannel),
+    promotionType: draft?.promotionType || 'post',
+    channelHandle: draft?.channelHandle,
+    channelCategory: draft?.channelCategory,
+    postId: draft?.postId,
+    title: draft?.title || 'Peaceverse24 Promoted Post',
+    mediaType: draft?.mediaType === 'image' ? 'image' : 'video',
+    mediaUrl: draft?.mediaUrl,
+    thumbnailUrl: draft?.thumbnailUrl,
+    targetRegion: draft?.targetRegion || 'Worldwide',
+    goal: draft?.goal || 'views',
+    ctaLabel: draft?.ctaLabel || 'Watch Video',
+    ctaUrl: draft?.ctaUrl,
+    gateway: order.gateway,
+    countryCode: order.countryCode,
+    currency: order.displayCurrency,
+    amountPaid: order.displayAmount,
+    formattedAmount: formatCurrencyAmount(order.displayAmount, order.displayCurrency),
+    durationDays: days,
+    estimatedReachMin: Number(order.boostEstimatedReachMin || 2500),
+    estimatedReachMax: Number(order.boostEstimatedReachMax || 6000),
+    impressions: 1,
+    reach: 1,
+    videoViews: 0,
+    clicks: 0,
+    likes: 0,
+    comments: 0,
+    shares: 0,
+    follows: 0,
+    status: 'active',
+    createdAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(expiresMs).toISOString(),
+  };
+  saveBoostCampaign(campaign);
+  return campaign;
+}
+
 function lookupCatalogItem(itemId: string) {
   const coinPack = SERVER_COIN_ITEMS.find((c) => c.id === itemId);
   if (coinPack) {
@@ -126,6 +305,10 @@ function lookupCatalogItem(itemId: string) {
       coinsToCredit: coinPack.coins,
       premiumPlanId: undefined,
       premiumDays: undefined,
+      boostPlanId: undefined,
+      boostDurationDays: undefined,
+      boostEstimatedReachMin: undefined,
+      boostEstimatedReachMax: undefined,
     };
   }
   const premium = SERVER_PREMIUM_PLANS.find((p) => p.id === itemId);
@@ -139,6 +322,27 @@ function lookupCatalogItem(itemId: string) {
       coinsToCredit: premium.bonusCoins,
       premiumPlanId: premium.id,
       premiumDays: premium.durationDays,
+      boostPlanId: undefined,
+      boostDurationDays: undefined,
+      boostEstimatedReachMin: undefined,
+      boostEstimatedReachMax: undefined,
+    };
+  }
+  const boost = SERVER_BOOST_PLANS.find((b) => b.id === itemId);
+  if (boost) {
+    return {
+      kind: 'boost' as const,
+      id: boost.id,
+      title: boost.title,
+      bdt: boost.bdt,
+      usd: boost.usd,
+      coinsToCredit: 0,
+      premiumPlanId: undefined,
+      premiumDays: undefined,
+      boostPlanId: boost.id,
+      boostDurationDays: boost.durationDays,
+      boostEstimatedReachMin: boost.estimatedReachMin,
+      boostEstimatedReachMax: boost.estimatedReachMax,
     };
   }
   return null;
@@ -306,6 +510,14 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
       };
     });
 
+    const boostPlans = SERVER_BOOST_PLANS.map((plan) => {
+      const price = computeLocalPrice(plan.bdt, plan.usd, profile);
+      return {
+        ...plan,
+        ...price,
+      };
+    });
+
     return res.json({
       ok: true,
       country: profile,
@@ -320,6 +532,7 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
       })),
       coinPackages,
       premiumPlans,
+      boostPlans,
     });
   });
 
@@ -357,6 +570,11 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
       const signatureKey = secrets.primary || process.env.AAMARPAY_SIGNATURE_KEY?.trim() || '';
       const isSandbox = process.env.AAMARPAY_SANDBOX !== 'false';
 
+      const boostDraft =
+        item.kind === 'boost'
+          ? sanitizeBoostDraft(req.body?.boostDraft, userName)
+          : undefined;
+
       const hasCredentials = Boolean(storeId && signatureKey);
       const order: PaymentOrderRecord = {
         tranId,
@@ -377,6 +595,11 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
         coinsToCredit: item.coinsToCredit,
         premiumPlanId: item.premiumPlanId,
         premiumDays: item.premiumDays,
+        boostPlanId: item.boostPlanId,
+        boostDurationDays: item.boostDurationDays,
+        boostEstimatedReachMin: item.boostEstimatedReachMin,
+        boostEstimatedReachMax: item.boostEstimatedReachMax,
+        boostDraft,
         createdAt: new Date().toISOString(),
       };
       saveOrderRecord(order);
@@ -572,6 +795,11 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
       );
       const isProd = process.env.PADDLE_ENV === 'production';
 
+      const boostDraft =
+        item.kind === 'boost'
+          ? sanitizeBoostDraft(req.body?.boostDraft, userName)
+          : undefined;
+
       const order: PaymentOrderRecord = {
         tranId,
         gateway: 'paddle',
@@ -591,6 +819,11 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
         coinsToCredit: item.coinsToCredit,
         premiumPlanId: item.premiumPlanId,
         premiumDays: item.premiumDays,
+        boostPlanId: item.boostPlanId,
+        boostDurationDays: item.boostDurationDays,
+        boostEstimatedReachMin: item.boostEstimatedReachMin,
+        boostEstimatedReachMax: item.boostEstimatedReachMax,
+        boostDraft,
         createdAt: new Date().toISOString(),
       };
       saveOrderRecord(order);
@@ -795,10 +1028,14 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
 
     const paid = order.status === 'paid';
     const newlyClaimed = paid && !order.claimed;
+    let boostCampaign: BoostCampaignRecord | null = null;
     if (newlyClaimed) {
       order.claimed = true;
       order.claimedAt = new Date().toISOString();
       saveOrderRecord(order);
+    }
+    if (paid && order.kind === 'boost') {
+      boostCampaign = activateBoostCampaignFromOrder(order);
     }
 
     return res.json({
@@ -816,10 +1053,157 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
       totalPackageCoins: order.coinsToCredit,
       premiumPlanId: order.premiumPlanId,
       premiumDays: order.premiumDays,
+      boostCampaign,
       countryCode: order.countryCode,
       displayCurrency: order.displayCurrency,
       displayAmount: order.displayAmount,
       formattedAmount: formatCurrencyAmount(order.displayAmount, order.displayCurrency),
     });
+  });
+
+  // 12. Active Promoted / Boosted Posts & Channels (Ranked by Smart Delivery Algorithm: Budget Tier + Engagement Rate + Pacing Fairness + Freshness)
+  app.get('/api/boosts/active', (req: Request, res: Response) => {
+    const nowMs = Date.now();
+    const viewerRegion = sanitizeSafeString(req.query.region || '', 32).toUpperCase();
+    const planWeight: Record<string, number> = {
+      boost_mega: 4.0,
+      boost_viral: 3.0,
+      boost_growth: 2.0,
+      boost_starter: 1.2,
+    };
+
+    const computeBoostScore = (b: BoostCampaignRecord): number => {
+      const tier = planWeight[b.planId] || 1.2;
+      const impressions = Math.max(1, b.impressions || 1);
+      const weightedActions =
+        (b.clicks || 0) * 2 +
+        (b.likes || 0) * 1.5 +
+        (b.comments || 0) * 2.5 +
+        (b.shares || 0) * 3 +
+        (b.follows || 0) * 4;
+      const engagementQuality = Math.min(3.0, (weightedActions / impressions) * 10);
+      const targetMax = Math.max(1000, b.estimatedReachMax || 5000);
+      const reachProgress = Math.min(1, (b.reach || 1) / targetMax);
+      // Campaigns still far from their reach goal get higher delivery priority (pacing fairness)
+      const pacingBoost = (1 - reachProgress) * 2.5;
+      const regionMatch =
+        viewerRegion === 'BD' && b.targetRegion.toLowerCase().includes('bangladesh') ? 1.25 : 1.0;
+      const ageHours = Math.max(0.1, (nowMs - Date.parse(b.createdAt)) / (60 * 60 * 1000));
+      const freshness = 1.5 / (1 + ageHours / 48);
+      return (tier + engagementQuality + pacingBoost + freshness) * regionMatch;
+    };
+
+    const list = Array.from(readBoostsMap().values())
+      .filter((b) => b.status === 'active' && Date.parse(b.expiresAt) > nowMs)
+      .sort((a, b) => computeBoostScore(b) - computeBoostScore(a))
+      .slice(0, 20);
+    return res.json({ ok: true, campaigns: list });
+  });
+
+  // 13. Advertiser's Own Boost Campaigns (Works for Channel & Non-Channel Users)
+  app.get('/api/boosts/mine', (req: Request, res: Response) => {
+    const userId = sanitizeSafeString(req.query.userId || '', 128);
+    if (!userId) {
+      return res.json({ ok: true, campaigns: [] });
+    }
+    const list = Array.from(readBoostsMap().values())
+      .filter((b) => b.userId === userId)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return res.json({ ok: true, campaigns: list });
+  });
+
+  // 14. Track Boost Campaign Impression, Reach, Clicks & Full Engagement Counters
+  app.post('/api/boosts/:id/impression', (req: Request, res: Response) => {
+    const id = sanitizeSafeString(req.params.id, 100);
+    const uniqueViewer = Boolean(req.body?.uniqueViewer);
+    const map = readBoostsMap();
+    const item = map.get(id);
+    if (!item || item.status !== 'active') return res.status(404).json({ ok: false });
+    item.impressions = (item.impressions || 0) + 1;
+    if (uniqueViewer || typeof item.reach !== 'number') {
+      item.reach = (item.reach || 0) + 1;
+    }
+    saveBoostCampaign(item);
+    return res.json({ ok: true, impressions: item.impressions, reach: item.reach });
+  });
+
+  app.post('/api/boosts/:id/click', (req: Request, res: Response) => {
+    const id = sanitizeSafeString(req.params.id, 100);
+    const map = readBoostsMap();
+    const item = map.get(id);
+    if (!item || item.status !== 'active') return res.status(404).json({ ok: false });
+    item.clicks = (item.clicks || 0) + 1;
+    item.videoViews = (item.videoViews || 0) + 1;
+    saveBoostCampaign(item);
+    return res.json({ ok: true, clicks: item.clicks, videoViews: item.videoViews });
+  });
+
+  app.post('/api/boosts/track-engagement', (req: Request, res: Response) => {
+    const postId = sanitizeSafeString(req.body?.postId || '', 120);
+    const campaignId = sanitizeSafeString(req.body?.campaignId || '', 120);
+    const eventRaw = sanitizeSafeString(req.body?.event || '', 24);
+    const allowedEvents = ['view', 'like', 'comment', 'share', 'follow'] as const;
+    if (!allowedEvents.includes(eventRaw as (typeof allowedEvents)[number])) {
+      return res.status(400).json({ ok: false, error: 'Invalid engagement event.' });
+    }
+    if (!postId && !campaignId) {
+      return res.status(400).json({ ok: false, error: 'Missing target id.' });
+    }
+
+    const nowMs = Date.now();
+    const map = readBoostsMap();
+    let updatedCount = 0;
+
+    for (const item of map.values()) {
+      if (item.status !== 'active' || Date.parse(item.expiresAt) <= nowMs) continue;
+      const matchesCampaign = campaignId && item.id === campaignId;
+      const matchesPost = postId && (item.postId === postId || item.id === postId);
+      if (!matchesCampaign && !matchesPost) continue;
+
+      if (eventRaw === 'view') {
+        item.videoViews = (item.videoViews || 0) + 1;
+        item.impressions = (item.impressions || 0) + 1;
+      } else if (eventRaw === 'like') {
+        item.likes = (item.likes || 0) + 1;
+      } else if (eventRaw === 'comment') {
+        item.comments = (item.comments || 0) + 1;
+      } else if (eventRaw === 'share') {
+        item.shares = (item.shares || 0) + 1;
+      } else if (eventRaw === 'follow') {
+        item.follows = (item.follows || 0) + 1;
+      }
+      saveBoostCampaign(item);
+      updatedCount += 1;
+    }
+
+    return res.json({ ok: true, updatedCount });
+  });
+
+  // 15. Owner Pause / Resume Boost Campaign
+  app.post('/api/boosts/:id/status', (req: Request, res: Response) => {
+    const id = sanitizeSafeString(req.params.id, 100);
+    const userId = sanitizeSafeString(req.body?.userId || '', 128);
+    const nextStatus = req.body?.status === 'paused' ? 'paused' : req.body?.status === 'active' ? 'active' : '';
+    if (!userId || !nextStatus) {
+      return res.status(400).json({ ok: false, error: 'Missing userId or valid status.' });
+    }
+
+    const map = readBoostsMap();
+    const item = map.get(id);
+    if (!item) {
+      return res.status(404).json({ ok: false, error: 'Campaign not found.' });
+    }
+    if (item.userId !== userId) {
+      return res.status(403).json({ ok: false, error: 'Not authorized to update this campaign.' });
+    }
+    if (item.status === 'ended' || Date.parse(item.expiresAt) <= Date.now()) {
+      item.status = 'ended';
+      saveBoostCampaign(item);
+      return res.status(400).json({ ok: false, error: 'Campaign duration has already ended.' });
+    }
+
+    item.status = nextStatus;
+    saveBoostCampaign(item);
+    return res.json({ ok: true, campaign: item });
   });
 }

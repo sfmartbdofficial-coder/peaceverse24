@@ -23,6 +23,7 @@ import {
   PeaceLiveRoom,
   PeaceLiveType,
   PostComment,
+  BoostCampaignRecord,
 } from './types';
 import { YtTopHeader } from './components/youtube/YtTopHeader';
 import { YtBottomNav } from './components/youtube/YtBottomNav';
@@ -37,6 +38,7 @@ import { YtGiftModal } from './components/youtube/YtGiftModal';
 import { YtWalletModal } from './components/youtube/YtWalletModal';
 import { YtReportBlockModal } from './components/youtube/YtReportBlockModal';
 import { YtShareModal, ShareTargetPayload } from './components/youtube/YtShareModal';
+import { BoostPostModal } from './components/boost/BoostPostModal';
 import {
   fetchMonetizationConfig,
   injectWebMonetizationScripts,
@@ -247,6 +249,11 @@ export default function App() {
   const [watchingVideoPost, setWatchingVideoPost] = useState<PostItem | null>(null);
   const [showYtUpload, setShowYtUpload] = useState(false);
   const [ytUploadMode, setYtUploadMode] = useState<'choose' | 'video' | 'short'>('choose');
+  const [showBoostModal, setShowBoostModal] = useState(false);
+  const [boostTargetPost, setBoostTargetPost] = useState<PostItem | null>(null);
+  const [boostTriggeredFromUpload, setBoostTriggeredFromUpload] = useState(false);
+  const [boostInitialMode, setBoostInitialMode] = useState<'upload' | 'existing' | 'channel' | undefined>(undefined);
+  const [activeBoostCampaigns, setActiveBoostCampaigns] = useState<BoostCampaignRecord[]>([]);
   const [studioTab, setStudioTab] = useState<StudioTab>('videos');
   const [blockedCreatorIds, setBlockedCreatorIds] = useState<string[]>(() =>
     getBlockedCreatorIds()
@@ -1721,6 +1728,13 @@ export default function App() {
         'Reaction',
         `আপনি একটি পোস্টে ${reaction} রিঅ্যাকশন দিয়েছেন`
       );
+      if (activeBoostCampaigns.some((c) => c.postId === postId)) {
+        fetch('/api/boosts/track-engagement', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ postId, event: 'like' }),
+        }).catch(() => {});
+      }
     }
   };
 
@@ -1754,6 +1768,14 @@ export default function App() {
 
     const existingPost =
       posts.find((p) => p.id === postId) || SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+
+    if (activeBoostCampaigns.some((c) => c.postId === postId)) {
+      fetch('/api/boosts/track-engagement', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postId, event: 'comment' }),
+      }).catch(() => {});
+    }
 
     setPosts((prev) => {
       if (prev.some((p) => p.id === postId)) {
@@ -2032,10 +2054,43 @@ export default function App() {
 
   // Initialize AdSense / Monetag / AdMob scripts globally & verify gateway redirects (aamarPay / Paddle)
   useEffect(() => {
+    void fetch('/api/boosts/active', { cache: 'no-store' })
+      .then((r) => r.json().catch(() => null))
+      .then((res: any) => {
+        if (res?.ok && Array.isArray(res.campaigns)) {
+          setActiveBoostCampaigns(res.campaigns);
+        }
+      })
+      .catch(() => {});
+
     void fetchMonetizationConfig().then((cfg) => {
       injectWebMonetizationScripts(cfg, isPremiumUser);
     });
   }, [isPremiumUser]);
+
+  const refreshActiveBoostCampaigns = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/boosts/active', { cache: 'no-store' });
+      const data: any = await res.json().catch(() => null);
+      if (data?.ok && Array.isArray(data.campaigns)) {
+        setActiveBoostCampaigns(data.campaigns);
+      }
+    } catch {}
+  }, []);
+
+  const openBoostModal = React.useCallback(
+    (
+      post?: PostItem | null,
+      fromUpload = false,
+      mode?: 'upload' | 'existing' | 'channel'
+    ) => {
+      setBoostTargetPost(post || null);
+      setBoostTriggeredFromUpload(fromUpload);
+      setBoostInitialMode(mode);
+      setShowBoostModal(true);
+    },
+    []
+  );
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -2059,7 +2114,12 @@ export default function App() {
         .then((r) => r.json().catch(() => null))
         .then((data: any) => {
           if (data?.ok && data?.paid) {
-            if (data.kind === 'premium' && data.premiumPlanId) {
+            if (data.kind === 'boost' && data.boostCampaign) {
+              void refreshActiveBoostCampaigns();
+              setAccountReactivatedToast(
+                `পোস্ট বুস্ট সফলভাবে চালু হয়েছে! (${data.formattedAmount || ''})`
+              );
+            } else if (data.kind === 'premium' && data.premiumPlanId) {
               if (data.newlyClaimed) {
                 handleActivatePremium(
                   data.premiumPlanId,
@@ -2874,10 +2934,21 @@ export default function App() {
   const handleToggleSubscribeCreator = React.useCallback(
     (post: PostItem) => {
       const targetId = post.authorId || post.author.name;
+      const trackBoostFollowIfActive = (followed: boolean) => {
+        if (followed && activeBoostCampaigns.some((c) => c.postId === post.id)) {
+          fetch('/api/boosts/track-engagement', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ postId: post.id, event: 'follow' }),
+          }).catch(() => {});
+        }
+      };
       if (!firebaseUser) {
         const current = isTargetFollowedLocally(targetId, post.author.name);
-        setTargetFollowedLocally(!current, targetId, post.author.name);
-        recordLocalSubscriptionMeta(!current, targetId, post.author.name, post.author.avatar);
+        const nextFollowed = !current;
+        setTargetFollowedLocally(nextFollowed, targetId, post.author.name);
+        recordLocalSubscriptionMeta(nextFollowed, targetId, post.author.name, post.author.avatar);
+        trackBoostFollowIfActive(nextFollowed);
         setFollowsTick((t) => t + 1);
         return;
       }
@@ -2890,21 +2961,32 @@ export default function App() {
         post.author.avatar
       ).then((followed) => {
         recordLocalSubscriptionMeta(followed, targetId, post.author.name, post.author.avatar);
+        trackBoostFollowIfActive(followed);
         setFollowsTick((t) => t + 1);
       });
     },
-    [firebaseUser, effectiveProfile.name, effectiveProfile.avatar]
+    [firebaseUser, effectiveProfile.name, effectiveProfile.avatar, activeBoostCampaigns]
   );
 
-  const handleOpenSharePostModal = React.useCallback((post: PostItem) => {
-    handleSharePost(post.id);
-    setShareTarget({
-      title: post.contentBangla || 'Peaceverse24 Video',
-      text: `${post.author.name}: ${post.contentBangla || 'Watch on Peaceverse24'}`,
-      url: `${window.location.origin}/?postId=${encodeURIComponent(post.id)}`,
-      kind: post.isShort || post.videoKind === 'reel' ? 'short' : 'video',
-    });
-  }, []);
+  const handleOpenSharePostModal = React.useCallback(
+    (post: PostItem) => {
+      handleSharePost(post.id);
+      if (activeBoostCampaigns.some((c) => c.postId === post.id)) {
+        fetch('/api/boosts/track-engagement', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ postId: post.id, event: 'share' }),
+        }).catch(() => {});
+      }
+      setShareTarget({
+        title: post.contentBangla || 'Peaceverse24 Video',
+        text: `${post.author.name}: ${post.contentBangla || 'Watch on Peaceverse24'}`,
+        url: `${window.location.origin}/?postId=${encodeURIComponent(post.id)}`,
+        kind: post.isShort || post.videoKind === 'reel' ? 'short' : 'video',
+      });
+    },
+    [activeBoostCampaigns]
+  );
 
   const handleToggleBlockCreator = React.useCallback((creatorId: string) => {
     const next = toggleBlockedCreatorId(creatorId);
@@ -3020,6 +3102,7 @@ export default function App() {
 
   useHistoryBack(Boolean(watchingVideoPost), () => setWatchingVideoPost(null), 'yt-watch');
   useHistoryBack(showYtUpload, () => setShowYtUpload(false), 'yt-upload');
+  useHistoryBack(showBoostModal, () => setShowBoostModal(false), 'yt-boost');
   useHistoryBack(Boolean(reportTarget), () => setReportTarget(null), 'yt-report');
   useHistoryBack(Boolean(shareTarget), () => setShareTarget(null), 'yt-share');
 
@@ -3184,6 +3267,13 @@ export default function App() {
     : null;
   const handleWatchVideoOrShort = React.useCallback(
     (post: PostItem) => {
+      if (activeBoostCampaigns.some((c) => c.postId === post.id)) {
+        fetch('/api/boosts/track-engagement', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ postId: post.id, event: 'view' }),
+        }).catch(() => {});
+      }
       if (isShortDurationPost(post)) {
         setWatchingVideoPost(null);
         setActiveReelPostId(post.id);
@@ -3192,7 +3282,7 @@ export default function App() {
         setWatchingVideoPost(post);
       }
     },
-    [navigateToTab]
+    [navigateToTab, activeBoostCampaigns]
   );
   const isShortsTab = currentTab === 'shorts' || currentTab === 'reels';
   const navActiveTab: 'home' | 'shorts' | 'live' | 'profile' =
@@ -3424,7 +3514,12 @@ export default function App() {
             onOpenLegalTab={(tab) => setLegalModalTab(tab)}
             onDeleteVideo={(p) => setDeleteConfirmTarget(p)}
             onUpdatePost={handleUpdatePost}
-            onPostCreated={handlePostCreated}
+            onPostCreated={async (newPost) => {
+              await handlePostCreated(newPost);
+              if (newPost.status !== 'draft') {
+                openBoostModal(newPost, true);
+              }
+            }}
             onOpenUploadModal={(kind) => openCreateOrUpload(kind)}
             onGoLive={() => navigateToTab('live')}
             onGoLiveWithType={(liveType) => {
@@ -3440,6 +3535,7 @@ export default function App() {
                 kind: 'channel',
               })
             }
+            onPromoteChannel={() => openBoostModal(null, false, 'channel')}
             onDeleteChannel={handleDeleteChannel}
             onUploadSoloLive={() => openCreateOrUpload('video')}
             isAppInstalled={isPwaInstalled}
@@ -3504,6 +3600,8 @@ export default function App() {
               setWalletInitialTab('premium');
               setShowGoldenWallet(true);
             }}
+            boostCampaigns={activeBoostCampaigns}
+            onOpenBoost={(p) => openBoostModal(p || null, false)}
           />
         )}
       </main>
@@ -3540,7 +3638,7 @@ export default function App() {
         />
       )}
 
-      {/* 4. Easy Upload Modal (Video / Peace Short / 5 Live Modes) */}
+      {/* 4. Easy Upload Modal (Video / Photo / Peace Short / 5 Live Modes / No-Channel Boost) */}
       <YtUploadModal
         isOpen={showYtUpload}
         initialMode={ytUploadMode}
@@ -3555,8 +3653,10 @@ export default function App() {
           } else if (newPost.isShort || newPost.videoKind === 'reel') {
             setActiveReelPostId(newPost.id);
             navigateToTab('shorts');
+            openBoostModal(newPost, true);
           } else {
             navigateToTab('home');
+            openBoostModal(newPost, true);
           }
         }}
         onSelectGoLive={(mode) => {
@@ -3565,13 +3665,15 @@ export default function App() {
           setLiveLaunchTick((t) => t + 1);
           navigateToTab('live');
         }}
+        onOpenBoost={() => openBoostModal(null, false)}
       />
 
-      {/* 4.5 Create Channel Modal (Shown after Google login when user taps Create Channel) */}
+      {/* 4.5 Create Channel Modal (Also offers instant Boost Without Channel) */}
       <YtCreateChannelModal
         isOpen={showCreateChannelModal}
         userProfile={effectiveProfile}
         onClose={() => setShowCreateChannelModal(false)}
+        onBoostWithoutChannel={() => openBoostModal(null, false)}
         onSaveChannel={async (updated) => {
           await handleSaveChannelProfile(updated);
           setStudioTab('videos');
@@ -3586,7 +3688,34 @@ export default function App() {
         }}
       />
 
-      {/* 5. Full YouTube Watch Modal (16:9 Video / Subscribe + Bell / Like / Comment / Save / Share / Gift / Report + 3m+ Up Next) */}
+      {/* 4.75 Boost Post Modal (Auto-shown after video/photo upload OR opened anytime with/without channel) */}
+      <BoostPostModal
+        isOpen={showBoostModal}
+        initialPost={boostTargetPost}
+        initialMode={boostInitialMode}
+        triggeredFromUpload={boostTriggeredFromUpload}
+        userProfile={effectiveProfile}
+        availablePosts={youtubeFeedPosts}
+        onClose={() => {
+          setShowBoostModal(false);
+          setBoostTargetPost(null);
+          setBoostTriggeredFromUpload(false);
+          setBoostInitialMode(undefined);
+        }}
+        onBoostActivated={(campaign) => {
+          setActiveBoostCampaigns((prev) => [
+            campaign,
+            ...prev.filter((c) => c.id !== campaign.id),
+          ]);
+          void refreshActiveBoostCampaigns();
+          navigateToTab('home');
+        }}
+        onCampaignStatusChange={() => {
+          void refreshActiveBoostCampaigns();
+        }}
+      />
+
+      {/* 5. Full YouTube Watch Modal (16:9 Video / Subscribe + Bell / Like / Comment / Save / Share / Gift / Boost / Report + 3m+ Up Next) */}
       <YtVideoWatchModal
         post={activeWatchingPost}
         relatedPosts={youtubeFeedPosts}
@@ -3634,6 +3763,8 @@ export default function App() {
           setWalletInitialTab('premium');
           setShowGoldenWallet(true);
         }}
+        boostCampaigns={activeBoostCampaigns}
+        onOpenBoost={(p) => openBoostModal(p || null, false)}
       />
 
       {/* 5.5 Delete Video Confirmation Dialog */}
