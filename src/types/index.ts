@@ -239,6 +239,12 @@ export interface ChatFriend {
 
 export type ChannelTypeId = 'business' | 'creator' | 'personal' | 'community' | 'media';
 
+export type PremiumPlanId =
+  | 'premium_monthly'
+  | 'premium_3m'
+  | 'premium_6m'
+  | 'premium_annual';
+
 export interface UserProfile {
   id?: string;
   email?: string;
@@ -283,7 +289,7 @@ export interface UserProfile {
   earnedCoins?: number;
   beansBalance?: number;
   isPremium?: boolean;
-  premiumPlan?: 'premium_monthly' | 'premium_annual';
+  premiumPlan?: PremiumPlanId;
   premiumStartedAt?: string;
   premiumExpiresAt?: string;
   nidVerification?: NidVerificationData;

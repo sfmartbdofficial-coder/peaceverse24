@@ -24,6 +24,7 @@ import {
   PeaceLiveType,
   PostComment,
   BoostCampaignRecord,
+  PremiumPlanId,
 } from './types';
 import { YtTopHeader } from './components/youtube/YtTopHeader';
 import { YtBottomNav } from './components/youtube/YtBottomNav';
@@ -54,7 +55,7 @@ import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 import { installApp, usePWAInstall } from './hooks/usePWAInstall';
 import { FirebaseAuthModal } from './components/auth/FirebaseAuthModal';
 import { useLanguage } from './context/LanguageContext';
-import { Loader2, ShieldAlert, Trash2 } from 'lucide-react';
+import { Bell, Loader2, ShieldAlert, Trash2, X } from 'lucide-react';
 import { onAuthStateChanged, updateProfile, User as FirebaseUser } from 'firebase/auth';
 import { GlobalPrayerQiblaView } from './components/global/GlobalPrayerQiblaView';
 import { FbBlogView } from './components/facebook/FbBlogView';
@@ -80,6 +81,9 @@ import {
   publishServerPublicPost,
   updateServerPublicPost,
   deleteServerPublicPost,
+  incrementServerPostView,
+  syncChannelSubscribeOnServer,
+  getOrCreateGuestSubscriberId,
 } from './lib/publicFeed';
 import {
   searchMeilisearchWithSupabaseFallback,
@@ -100,6 +104,7 @@ import {
   moderateRealtimePost,
   deleteRealtimePost,
   createRealtimePost,
+  incrementRealtimePostView,
   markNotificationAsRead,
   markAllRealtimeNotificationsRead,
   saveUserProfileToFirestore,
@@ -149,8 +154,12 @@ import {
 } from './lib/channelExtras';
 import { SearchedUserProfile } from './types';
 import {
+  PUSH_PROMPTED_STORAGE_KEY,
   registerPushServiceWorker,
+  enableWebPushNotifications,
+  syncExistingFcmToken,
   subscribeToForegroundFcm,
+  subscribeToServerPushStream,
   broadcastCreatorNotification,
 } from './lib/fcm';
 import { loadPeaceSettings, savePeaceSettings } from './utils/settingsStorage';
@@ -238,6 +247,16 @@ export default function App() {
   const [showLive, setShowLive] = useState(false);
   const [showHalalPolicy, setShowHalalPolicy] = useState(false);
   const [activeReelPostId, setActiveReelPostId] = useState<string | null>(null);
+  const [showPushOptInBanner, setShowPushOptInBanner] = useState(false);
+  const [pushOptInBusy, setPushOptInBusy] = useState(false);
+  const [pendingOpenPostId, setPendingOpenPostId] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('postId') || params.get('post') || null;
+    } catch {
+      return null;
+    }
+  });
 
   // Peaceverse24 YouTube UI state (public by default like YouTube — no login wall)
   const [guestBrowseMode] = useState<boolean>(true);
@@ -347,17 +366,6 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
-
-  // Request notification permission on app load if not yet granted
-  useEffect(() => {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      if (Notification.permission !== 'granted' && Notification.permission !== 'denied') {
-        try {
-          Notification.requestPermission().catch(() => {});
-        } catch {}
-      }
-    }
   }, []);
 
   // Sync prayer schedule & Adhan toggle state to Service Worker
@@ -590,6 +598,48 @@ export default function App() {
       setUrlKeyBlockedMsg(urlCheck.reason || 'Sensitive key exposed in URL was blocked.');
     }
   }, []);
+
+  // Request notification permission ONCE on site load & register FCM token with VAPID key
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (window.location.pathname.toLowerCase().startsWith('/admin')) return;
+
+    let cancelled = false;
+    const uid = firebaseUser?.uid;
+
+    if (Notification.permission === 'granted') {
+      void syncExistingFcmToken(uid);
+      setShowPushOptInBanner(false);
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      setShowPushOptInBanner(false);
+      return;
+    }
+
+    let alreadyPrompted = false;
+    try {
+      alreadyPrompted = localStorage.getItem(PUSH_PROMPTED_STORAGE_KEY) === '1';
+    } catch {}
+    if (alreadyPrompted) return;
+
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      const result = await enableWebPushNotifications(uid);
+      if (cancelled) return;
+      if (!result.granted && result.permission === 'default') {
+        setShowPushOptInBanner(true);
+      } else {
+        setShowPushOptInBanner(false);
+      }
+    }, 650);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [firebaseUser?.uid]);
 
   // Live Discovery subscription (excludes private solo lives)
   useEffect(() => {
@@ -1181,28 +1231,63 @@ export default function App() {
     return true;
   }, []);
 
+  const sanitizeLegacyPostMetrics = React.useCallback((p: PostItem): PostItem => {
+    if (!p || !p.id || p.id.startsWith('pv-yt-')) return p;
+    const hadLegacyFakeSub = p.channelSubscribers === 120;
+    const nextViews =
+      typeof p.viewsCount === 'number'
+        ? hadLegacyFakeSub && p.viewsCount === 1
+          ? 0
+          : Math.max(0, p.viewsCount)
+        : 0;
+    if (!hadLegacyFakeSub && nextViews === p.viewsCount) return p;
+    const copy: PostItem = {
+      ...p,
+      viewsCount: nextViews,
+    };
+    if (hadLegacyFakeSub) {
+      delete copy.channelSubscribers;
+    }
+    return copy;
+  }, []);
+
   const [posts, setPosts] = useState<PostItem[]>(() => {
+    const cleanPost = (p: PostItem): PostItem => {
+      if (!p || !p.id || p.id.startsWith('pv-yt-')) return p;
+      const hadLegacyFakeSub = p.channelSubscribers === 120;
+      const nextViews =
+        typeof p.viewsCount === 'number'
+          ? hadLegacyFakeSub && p.viewsCount === 1
+            ? 0
+            : Math.max(0, p.viewsCount)
+          : 0;
+      const copy: PostItem = { ...p, viewsCount: nextViews };
+      if (hadLegacyFakeSub) delete copy.channelSubscribers;
+      return copy;
+    };
+
     const mergeUniquePosts = (primary: PostItem[], fallback: PostItem[]): PostItem[] => {
       const byId = new Map<string, PostItem>();
       fallback.forEach((p) => {
         if (p && p.id && !LEGACY_DUMMY_POST_IDS.has(p.id) && !(p.authorId && LEGACY_DUMMY_USER_IDS.has(p.authorId))) {
-          byId.set(p.id, p);
+          byId.set(p.id, cleanPost(p));
         }
       });
       primary.forEach((p) => {
         if (!p || !p.id || LEGACY_DUMMY_POST_IDS.has(p.id) || (p.authorId && LEGACY_DUMMY_USER_IDS.has(p.authorId))) {
           return;
         }
+        const cleaned = cleanPost(p);
         const base = byId.get(p.id);
         byId.set(
           p.id,
           base
             ? {
                 ...base,
-                ...p,
-                createdAtMillis: p.createdAtMillis || base.createdAtMillis,
+                ...cleaned,
+                createdAtMillis: cleaned.createdAtMillis || base.createdAtMillis,
               }
-            : p
+            : cleaned
         );
       });
       return Array.from(byId.values()).sort(
@@ -1301,11 +1386,13 @@ export default function App() {
       const incoming = [
         ...(srvRes.status === 'fulfilled' ? srvRes.value : []),
         ...(spRes.status === 'fulfilled' ? spRes.value : []),
-      ].filter(isGenuineFeedPost);
+      ]
+        .filter(isGenuineFeedPost)
+        .map(sanitizeLegacyPostMetrics);
       if (incoming.length > 0) {
         setPosts((prev) => {
           const map = new Map<string, PostItem>();
-          prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, p));
+          prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, sanitizeLegacyPostMetrics(p)));
           incoming.forEach((p) => {
             if (!map.has(p.id)) map.set(p.id, p);
           });
@@ -1325,10 +1412,10 @@ export default function App() {
 
     // 3. Sync real-time Firestore posts into the shared "All Posts" global feed
     const unsubPosts = subscribeToRealtimePosts((livePosts) => {
-      const genuineLivePosts = livePosts.filter(isGenuineFeedPost);
+      const genuineLivePosts = livePosts.filter(isGenuineFeedPost).map(sanitizeLegacyPostMetrics);
       setPosts((prev) => {
         const map = new Map<string, PostItem>();
-        prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, p));
+        prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, sanitizeLegacyPostMetrics(p)));
         genuineLivePosts.forEach((p) => {
           const existing = map.get(p.id);
           if (existing) {
@@ -1361,7 +1448,7 @@ export default function App() {
       });
     });
 
-    // 4. Register Firebase FCM / Web Push Service Worker & foreground listener
+    // 4. Register Firebase FCM / Web Push Service Worker, foreground listener & live push stream
     registerPushServiceWorker();
     let unsubFcm = () => {};
     subscribeToForegroundFcm((item) => {
@@ -1370,18 +1457,26 @@ export default function App() {
       unsubFcm = unsub;
     });
 
+    const unsubSsePush = subscribeToServerPushStream((item) => {
+      setNotifications((prev) => (prev.some((n) => n.id === item.id) ? prev : [item, ...prev]));
+    });
+
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'PEACEVERSE_OPEN_POST') {
-        const targetId = event.data.postId;
+        const targetId = String(event.data.postId || '').trim();
         if (targetId) {
-          setCurrentTab('home');
-          setTimeout(() => {
-            const el = document.getElementById(`post-${targetId}`);
-            el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 300);
+          setPendingOpenPostId(targetId);
         }
       }
     };
+    const handleCustomOpenPost = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      const targetId = String(detail?.postId || '').trim();
+      if (targetId) {
+        setPendingOpenPostId(targetId);
+      }
+    };
+    window.addEventListener('peaceverse:open-post', handleCustomOpenPost);
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
     }
@@ -1389,6 +1484,8 @@ export default function App() {
     return () => {
       unsubPosts();
       unsubFcm();
+      unsubSsePush();
+      window.removeEventListener('peaceverse:open-post', handleCustomOpenPost);
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
@@ -1542,11 +1639,13 @@ export default function App() {
         fetchSupabaseStories(),
       ]);
 
-      const incoming = [...srvPosts, ...spPosts].filter(isGenuineFeedPost);
+      const incoming = [...srvPosts, ...spPosts]
+        .filter(isGenuineFeedPost)
+        .map(sanitizeLegacyPostMetrics);
       if (incoming.length > 0) {
         setPosts((prev) => {
           const map = new Map<string, PostItem>();
-          prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, p));
+          prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, sanitizeLegacyPostMetrics(p)));
           incoming.forEach((p) => {
             const existing = map.get(p.id);
             map.set(p.id, existing ? { ...existing, ...p } : p);
@@ -1712,6 +1811,8 @@ export default function App() {
       };
     };
 
+    const updatedPostSnapshot = post ? applyReaction(post) : null;
+
     setPosts((prev) => {
       if (prev.some((p) => p.id === postId)) {
         return prev.map((p) => (p.id === postId ? applyReaction(p) : p));
@@ -1720,8 +1821,11 @@ export default function App() {
       return showcase ? [...prev, applyReaction(showcase)] : prev;
     });
 
-    // Sync to Firestore
+    // Sync to Firestore & public server feed
     toggleRealtimeReaction(postId, userProfile.name, userProfile.avatar, reaction, currentReaction);
+    if (updatedPostSnapshot) {
+      void updateServerPublicPost(postId, { reactions: updatedPostSnapshot.reactions });
+    }
     if (currentReaction !== reaction) {
       logUserActivity(
         userProfile.id,
@@ -2011,11 +2115,11 @@ export default function App() {
     void saveUserWalletAndNidToFirestore({ goldenCoins: nextCoins });
   };
 
-  // Handle activating Peaceverse24 Premium membership (Ad-Free + Bonus Coins)
+  // Handle activating Peaceverse24 Premium membership
   const handleActivatePremium = (
-    planId: 'premium_monthly' | 'premium_annual',
+    planId: PremiumPlanId,
     durationDays: number,
-    bonusCoins: number
+    bonusCoins = 0
   ) => {
     const now = Date.now();
     const existingEnd = userProfile.premiumExpiresAt
@@ -2024,7 +2128,8 @@ export default function App() {
     const baseTime = Number.isFinite(existingEnd) && existingEnd > now ? existingEnd : now;
     const nextExpiresAt = new Date(baseTime + durationDays * 24 * 60 * 60 * 1000).toISOString();
     const nextStartedAt = userProfile.premiumStartedAt || new Date(now).toISOString();
-    const nextCoins = (userProfile.goldenCoins ?? 0) + Math.max(0, bonusCoins);
+    const cleanBonus = Math.max(0, bonusCoins);
+    const nextCoins = (userProfile.goldenCoins ?? 0) + cleanBonus;
 
     setUserProfile((prev) => ({
       ...prev,
@@ -2032,7 +2137,7 @@ export default function App() {
       premiumPlan: planId,
       premiumStartedAt: nextStartedAt,
       premiumExpiresAt: nextExpiresAt,
-      goldenCoins: nextCoins,
+      ...(cleanBonus > 0 ? { goldenCoins: nextCoins } : {}),
     }));
 
     void saveUserWalletAndNidToFirestore({
@@ -2040,7 +2145,7 @@ export default function App() {
       premiumPlan: planId,
       premiumStartedAt: nextStartedAt,
       premiumExpiresAt: nextExpiresAt,
-      goldenCoins: nextCoins,
+      ...(cleanBonus > 0 ? { goldenCoins: nextCoins } : {}),
     });
   };
 
@@ -2127,9 +2232,7 @@ export default function App() {
                   Number(data.coinsToCredit || 0)
                 );
               }
-              setAccountReactivatedToast(
-                `প্রিমিয়াম মেম্বারশিপ সক্রিয় হয়েছে! (+${Number(data.totalPackageCoins || 0)} Bonus Coins)`
-              );
+              setAccountReactivatedToast('Peaceverse24 Premium সক্রিয় হয়েছে!');
             } else {
               if (data.newlyClaimed && data.coinsToCredit > 0) {
                 handleAddGoldenCoins(Number(data.coinsToCredit));
@@ -2240,6 +2343,11 @@ export default function App() {
       );
       markNotificationAsRead(notif.id);
 
+      if (notif.postId) {
+        setPendingOpenPostId(notif.postId);
+        return;
+      }
+
       if (notif.link?.includes('tab=marketplace')) {
         navigateToTab('marketplace');
         return;
@@ -2253,25 +2361,9 @@ export default function App() {
         return;
       }
 
-      if (notif.postId) {
-        const matched = posts.find((p) => p.id === notif.postId);
-        if (matched && matched.mediaType === 'video') {
-          setActiveReelPostId(matched.id);
-          return;
-        }
-        navigateToTab('home');
-        setTimeout(() => {
-          const el = document.getElementById(`post-${notif.postId}`);
-          if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
-        }, 250);
-        return;
-      }
-
       navigateToTab('home');
     },
-    [posts]
+    []
   );
 
   // Handle new post created (enforces DOMPurify sanitization + Firestore/Supabase save)
@@ -2352,31 +2444,30 @@ export default function App() {
 
     const prefs = loadPeaceSettings();
     if (
-      prefs.creatorNotifyFollowersOnPost &&
+      prefs.creatorNotifyFollowersOnPost !== false &&
       sanitizedPost.status !== 'draft' &&
       (newPost.privacy || 'public') === 'public'
     ) {
       const contentType =
         newPost.mediaType === 'video' ? 'video' : newPost.mediaType === 'image' ? 'photo' : 'post';
-      const creatorName = newPost.author?.name || 'প্রিয় দাদা';
+      const creatorName = newPost.author?.name || 'PeaceVerse24';
+      const mediaFallback =
+        contentType === 'video'
+          ? `${creatorName} নতুন ভিডিও পোস্ট করেছেন`
+          : contentType === 'photo'
+          ? `${creatorName} নতুন ছবি পোস্ট করেছেন`
+          : `${creatorName} নতুন পোস্ট শেয়ার করেছেন`;
       broadcastCreatorNotification({
         creatorId: newPost.authorId || effectiveProfile.id || creatorName,
         creatorName,
         creatorAvatar: newPost.author?.avatar || effectiveProfile.avatar,
         contentType,
-        title:
-          contentType === 'video'
-            ? `${creatorName} নতুন ভিডিও আপলোড করেছেন`
-            : contentType === 'photo'
-            ? `${creatorName} নতুন ছবি আপলোড করেছেন`
-            : `${creatorName} নতুন পোস্ট আপলোড করেছেন`,
-        body:
-          newPost.contentBangla?.trim().slice(0, 95) ||
-          '১০০% হালাল পণ্যের নতুন কালেকশন ও পোস্ট দেখুন',
+        title: 'নতুন পোস্ট আসছে, দেখে আসুন',
+        body: newPost.contentBangla?.trim().slice(0, 95) || mediaFallback,
         thumbnail: newPost.mediaUrl,
         postId: newPost.id,
-        link: `/?postId=${newPost.id}`,
-        broadcastToAll: prefs.creatorSendPushToAllUsers,
+        link: `/?postId=${encodeURIComponent(newPost.id)}`,
+        broadcastToAll: true,
         onLocalNotify: addLocalBroadcastNotification,
       });
     }
@@ -2404,6 +2495,7 @@ export default function App() {
 
     try {
       await Promise.allSettled([
+        publishServerPublicPost(taggedReel),
         insertSupabasePost(taggedReel, resolvedOwnerUid),
         ...(taggedReel.mediaType === 'video'
           ? [saveSupabaseVideoAndNotify(taggedReel, resolvedOwnerUid)]
@@ -2421,21 +2513,21 @@ export default function App() {
     }
 
     const prefs = loadPeaceSettings();
-    if (prefs.creatorNotifyFollowersOnPost) {
-      const creatorName = taggedReel.author?.name || 'প্রিয় দাদা';
+    if (prefs.creatorNotifyFollowersOnPost !== false) {
+      const creatorName = taggedReel.author?.name || 'PeaceVerse24';
       broadcastCreatorNotification({
         creatorId: taggedReel.authorId || effectiveProfile.id || creatorName,
         creatorName,
         creatorAvatar: taggedReel.author?.avatar || effectiveProfile.avatar,
         contentType: 'video',
-        title: `${creatorName} নতুন ভিডিও আপলোড করেছেন`,
+        title: 'নতুন পোস্ট আসছে, দেখে আসুন',
         body:
           taggedReel.contentBangla?.trim().slice(0, 95) ||
-          '১০০% হালাল পণ্যের নতুন কালেকশন দেখুন',
+          `${creatorName} নতুন শর্ট ভিডিও পোস্ট করেছেন`,
         thumbnail: taggedReel.mediaUrl,
         postId: taggedReel.id,
-        link: `/?tab=reels&postId=${taggedReel.id}`,
-        broadcastToAll: prefs.creatorSendPushToAllUsers,
+        link: `/?postId=${encodeURIComponent(taggedReel.id)}`,
+        broadcastToAll: true,
         onLocalNotify: addLocalBroadcastNotification,
       });
     }
@@ -2943,6 +3035,19 @@ export default function App() {
           }).catch(() => {});
         }
       };
+      const syncToServerSubscribers = async (followed: boolean) => {
+        const token = firebaseUser ? await firebaseUser.getIdToken().catch(() => null) : null;
+        await syncChannelSubscribeOnServer({
+          channelId: targetId,
+          channelName: post.author.name,
+          subscriberId: firebaseUser?.uid || getOrCreateGuestSubscriberId(),
+          subscriberName: effectiveProfile.name || 'Peaceverse Viewer',
+          subscriberAvatar: effectiveProfile.avatar || '/icon-192.png',
+          subscribed: followed,
+          idToken: token,
+        });
+        setFollowsTick((t) => t + 1);
+      };
       if (!firebaseUser) {
         const current = isTargetFollowedLocally(targetId, post.author.name);
         const nextFollowed = !current;
@@ -2950,6 +3055,7 @@ export default function App() {
         recordLocalSubscriptionMeta(nextFollowed, targetId, post.author.name, post.author.avatar);
         trackBoostFollowIfActive(nextFollowed);
         setFollowsTick((t) => t + 1);
+        void syncToServerSubscribers(nextFollowed);
         return;
       }
       void toggleFollowUser(
@@ -2963,6 +3069,7 @@ export default function App() {
         recordLocalSubscriptionMeta(followed, targetId, post.author.name, post.author.avatar);
         trackBoostFollowIfActive(followed);
         setFollowsTick((t) => t + 1);
+        void syncToServerSubscribers(followed);
       });
     },
     [firebaseUser, effectiveProfile.name, effectiveProfile.avatar, activeBoostCampaigns]
@@ -3262,6 +3369,29 @@ export default function App() {
     return <GlobalPrayerQiblaView onBack={() => goAppBack(() => navigateToPath('/home'))} />;
   }
 
+  const recordPostView = React.useCallback((postId: string) => {
+    if (!postId) return;
+    setPosts((prev) => {
+      if (prev.some((p) => p.id === postId)) {
+        return prev.map((p) =>
+          p.id === postId ? { ...p, viewsCount: Math.max(0, p.viewsCount || 0) + 1 } : p
+        );
+      }
+      const showcase = SHOWCASE_VIDEOS.find((sv) => sv.id === postId);
+      return showcase
+        ? [...prev, { ...showcase, viewsCount: Math.max(0, showcase.viewsCount || 0) + 1 }]
+        : prev;
+    });
+    void incrementServerPostView(postId).then((serverCount) => {
+      if (typeof serverCount === 'number') {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === postId ? { ...p, viewsCount: serverCount } : p))
+        );
+      }
+    });
+    void incrementRealtimePostView(postId);
+  }, []);
+
   const activeWatchingPost = watchingVideoPost
     ? youtubeFeedPosts.find((p) => p.id === watchingVideoPost.id) || watchingVideoPost
     : null;
@@ -3279,11 +3409,74 @@ export default function App() {
         setActiveReelPostId(post.id);
         navigateToTab('shorts');
       } else {
+        recordPostView(post.id);
         setWatchingVideoPost(post);
       }
     },
-    [navigateToTab, activeBoostCampaigns]
+    [navigateToTab, activeBoostCampaigns, recordPostView]
   );
+  // Deep-link directly to target post when user taps an FCM / Web Push notification
+  useEffect(() => {
+    if (!pendingOpenPostId) return;
+    const targetId = pendingOpenPostId;
+    const matched =
+      posts.find((p) => p.id === targetId) ||
+      youtubeFeedPosts.find((p) => p.id === targetId);
+
+    const openMatchedPost = (postObj: PostItem) => {
+      setPendingOpenPostId(null);
+      try {
+        const nextUrl = new URL(window.location.href);
+        if (nextUrl.searchParams.has('postId') || nextUrl.searchParams.has('post')) {
+          nextUrl.searchParams.delete('postId');
+          nextUrl.searchParams.delete('post');
+          window.history.replaceState(
+            {},
+            document.title,
+            nextUrl.pathname + nextUrl.search + nextUrl.hash
+          );
+        }
+      } catch {}
+
+      if (isShortDurationPost(postObj)) {
+        setWatchingVideoPost(null);
+        setActiveReelPostId(postObj.id);
+        navigateToTab('shorts');
+      } else {
+        navigateToTab('home');
+        setWatchingVideoPost(postObj);
+        window.setTimeout(() => {
+          const el = document.getElementById(`post-${postObj.id}`);
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 250);
+      }
+    };
+
+    if (matched) {
+      openMatchedPost(matched);
+      return;
+    }
+
+    let cancelled = false;
+    fetchServerPublicPosts(250)
+      .then((srvPosts) => {
+        if (cancelled) return;
+        const foundRaw = srvPosts.find((p) => p.id === targetId);
+        const found = foundRaw ? sanitizeLegacyPostMetrics(foundRaw) : undefined;
+        if (found) {
+          setPosts((prev) =>
+            prev.some((p) => p.id === found.id) ? prev : [found, ...prev]
+          );
+          openMatchedPost(found);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingOpenPostId, posts, youtubeFeedPosts, navigateToTab]);
+
   const isShortsTab = currentTab === 'shorts' || currentTab === 'reels';
   const navActiveTab: 'home' | 'shorts' | 'live' | 'profile' =
     currentTab === 'live'
@@ -3379,6 +3572,59 @@ export default function App() {
         />
       )}
 
+      {/* One-time Push Notification Opt-in Banner (fallback when mobile browser blocks auto-prompt) */}
+      {showPushOptInBanner && !isShortsTab && (
+        <div className="bg-emerald-50 border-b border-emerald-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-full bg-[#16A34A] text-white flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
+                নতুন ছবি ও ভিডিও পোস্টের নোটিফিকেশন চালু করুন
+              </p>
+              <p className="text-[11px] text-zinc-600 truncate">
+                কেউ নতুন পোস্ট করলেই সাথে সাথে মোবাইলে নোটিফিকেশন পাবেন
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={pushOptInBusy}
+              onClick={async () => {
+                setPushOptInBusy(true);
+                try {
+                  await enableWebPushNotifications(firebaseUser?.uid);
+                  try {
+                    localStorage.setItem(PUSH_PROMPTED_STORAGE_KEY, '1');
+                  } catch {}
+                  setShowPushOptInBanner(false);
+                } finally {
+                  setPushOptInBusy(false);
+                }
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+            >
+              {pushOptInBusy ? 'চালু হচ্ছে...' : 'অনুমতি দিন'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  localStorage.setItem(PUSH_PROMPTED_STORAGE_KEY, '1');
+                } catch {}
+                setShowPushOptInBanner(false);
+              }}
+              aria-label="বন্ধ করুন"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 2. Main Views */}
       <main className="w-full">
         {/* SHORTS TAB */}
@@ -3409,6 +3655,7 @@ export default function App() {
                 creatorName: p.author.name,
               })
             }
+            onRecordView={recordPostView}
           />
         ) : currentTab === 'live' ? (
           /* LIVE TAB: Solo, Public, Private, Group & Battle Live Modes (No Subscriber/Like Requirement) */
@@ -3591,10 +3838,6 @@ export default function App() {
               setLiveResetTick((t) => t + 1);
               navigateToTab('live');
             }}
-            onOpenEmailAuth={() => {
-              setAuthModalInitialShowEmail(true);
-              setShowAuthModal(true);
-            }}
             isPremium={isPremiumUser}
             onOpenPremium={() => {
               setWalletInitialTab('premium');
@@ -3722,6 +3965,7 @@ export default function App() {
         onSelectVideo={handleWatchVideoOrShort}
         onClose={() => setWatchingVideoPost(null)}
         userProfile={effectiveProfile}
+        followsTick={followsTick}
         isSubscribed={
           activeWatchingPost
             ? isTargetFollowedLocally(

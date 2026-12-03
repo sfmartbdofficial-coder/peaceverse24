@@ -1,3 +1,5 @@
+import type { PremiumPlanId } from '../types';
+
 export type PaymentGatewayKind = 'aamarpay' | 'paddle';
 
 export interface CountryCurrencyProfile {
@@ -409,10 +411,11 @@ export interface ServerCoinCatalogItem {
 }
 
 export interface ServerPremiumCatalogItem {
-  id: 'premium_monthly' | 'premium_annual';
+  id: PremiumPlanId;
   kind: 'premium';
   title: string;
   titleBn: string;
+  durationLabel: string;
   durationDays: number;
   bonusCoins: number;
   bdt: number;
@@ -433,33 +436,50 @@ export const SERVER_PREMIUM_PLANS: ServerPremiumCatalogItem[] = [
   {
     id: 'premium_monthly',
     kind: 'premium',
-    title: 'Peaceverse24 Premium Monthly',
-    titleBn: 'মাসিক প্রিমিয়াম (বিজ্ঞাপন-মুক্ত)',
+    title: 'Peaceverse24 Premium (1 Month)',
+    titleBn: '১ মাস',
+    durationLabel: '১ মাস',
     durationDays: 30,
-    bonusCoins: 100,
+    bonusCoins: 0,
     bdt: 199,
     usd: 2.99,
-    perks: [
-      'বিজ্ঞাপন ছাড়াই ভিডিও ও শর্টস দেখুন (Ad-Free)',
-      'প্রিমিয়াম ভেরিফায়েড ব্যাজ ও 4K স্ট্রিমিং',
-      'প্রতি মাসে +১০০ বোনাস Peace Coins গিফটের জন্য',
-    ],
+    perks: ['Premium Badge, 4K Streaming, No Ads'],
+  },
+  {
+    id: 'premium_3m',
+    kind: 'premium',
+    title: 'Peaceverse24 Premium (3 Months)',
+    titleBn: '৩ মাস',
+    durationLabel: '৩ মাস',
+    durationDays: 90,
+    bonusCoins: 0,
+    bdt: 549,
+    usd: 7.99,
+    perks: ['Premium Badge, 4K Streaming, No Ads'],
+  },
+  {
+    id: 'premium_6m',
+    kind: 'premium',
+    title: 'Peaceverse24 Premium (6 Months)',
+    titleBn: '৬ মাস',
+    durationLabel: '৬ মাস',
+    durationDays: 180,
+    bonusCoins: 0,
+    bdt: 999,
+    usd: 14.99,
+    perks: ['Premium Badge, 4K Streaming, No Ads'],
   },
   {
     id: 'premium_annual',
     kind: 'premium',
-    title: 'Peaceverse24 Premium Annual',
-    titleBn: 'বার্ষিক প্রিমিয়াম (২৫% সাশ্রয়)',
+    title: 'Peaceverse24 Premium (1 Year)',
+    titleBn: '১ বছর',
+    durationLabel: '১ বছর',
     durationDays: 365,
-    bonusCoins: 1500,
+    bonusCoins: 0,
     bdt: 1790,
     usd: 26.99,
-    badge: 'Best Value · Save 25%',
-    perks: [
-      '১ বছর সম্পূর্ণ বিজ্ঞাপন-মুক্ত অভিজ্ঞতা',
-      'প্রিমিয়াম ক্রিয়েটর/ভিউয়ার ব্যাজ ও প্রায়োরিটি লাইভ',
-      '+১,৫০০ বোনাস Peace Coins সরাসরি ওয়ালেটে',
-    ],
+    perks: ['Premium Badge, 4K Streaming, No Ads'],
   },
 ];
 

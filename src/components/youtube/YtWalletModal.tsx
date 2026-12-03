@@ -13,7 +13,7 @@ import {
   CreditCard,
   AlertCircle,
 } from 'lucide-react';
-import { GoldenCashoutRequest } from '../../types';
+import { GoldenCashoutRequest, PremiumPlanId } from '../../types';
 import {
   COIN_TO_BDT,
   COIN_TO_USD,
@@ -41,11 +41,11 @@ interface YtWalletModalProps {
   userEmail?: string;
   userAvatar?: string;
   isPremium?: boolean;
-  premiumPlan?: 'premium_monthly' | 'premium_annual';
+  premiumPlan?: PremiumPlanId;
   premiumExpiresAt?: string;
   onAddCoins: (amount: number) => void;
   onActivatePremium?: (
-    planId: 'premium_monthly' | 'premium_annual',
+    planId: PremiumPlanId,
     durationDays: number,
     bonusCoins: number
   ) => void;
@@ -173,13 +173,6 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
     }));
   }, [countryProfile]);
 
-  const localizedPremiums = useMemo(() => {
-    return SERVER_PREMIUM_PLANS.map((plan) => ({
-      ...plan,
-      price: computeLocalPrice(plan.bdt, plan.usd, countryProfile),
-    }));
-  }, [countryProfile]);
-
   if (!isOpen) return null;
 
   const isBD = region === 'BD' || countryCode === 'BD';
@@ -194,9 +187,6 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
   const activeCoinPricing =
     localizedCoins.find((c) => c.id === selectedPack.id)?.price ||
     computeLocalPrice(selectedPack.bdt, selectedPack.usd, countryProfile);
-  const activePremiumPricing =
-    localizedPremiums.find((p) => p.id === selectedPremium.id)?.price ||
-    computeLocalPrice(selectedPremium.bdt, selectedPremium.usd, countryProfile);
 
   const beansValueBdt = Math.round(userBeans * COIN_TO_BDT);
   const beansValueUsd = Number((userBeans * COIN_TO_USD).toFixed(2));
@@ -222,9 +212,7 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
           Number(verifyData.coinsToCredit || 0)
         );
       }
-      setBuyFeedback(
-        `প্রিমিয়াম সক্রিয় হয়েছে! +${Number(verifyData.totalPackageCoins || 0).toLocaleString()} Bonus Coins (${verifyData.formattedAmount} · ${methodLabel})`
-      );
+      setBuyFeedback(`Peaceverse24 Premium সক্রিয় হয়েছে! (${verifyData.formattedAmount})`);
     } else {
       if (verifyData.newlyClaimed && verifyData.coinsToCredit > 0) {
         onAddCoins(Number(verifyData.coinsToCredit));
@@ -237,13 +225,19 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
     window.setTimeout(() => setBuyFeedback(null), 5000);
   };
 
-  const startGatewayCheckout = async (itemId: string, itemTitle: string, formattedPrice: string, kind: 'coins' | 'premium') => {
+  const startGatewayCheckout = async (
+    itemId: string,
+    itemTitle: string,
+    formattedPrice: string,
+    kind: 'coins' | 'premium',
+    forceAamarPay = false
+  ) => {
     setCheckoutBusy(true);
     setCheckoutError(null);
     setBuyFeedback(null);
 
     try {
-      if (isBD) {
+      if (isBD || forceAamarPay) {
         const res = await fetch('/api/payments/aamarpay/initiate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -253,7 +247,7 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
             userId,
             userName,
             userEmail,
-            paymentMethodHint: activeBuyMethod.id,
+            paymentMethodHint: forceAamarPay ? 'aamarpay_bkash' : activeBuyMethod.id,
           }),
         });
         const data: any = await res.json().catch(() => ({}));
@@ -445,9 +439,19 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
     ? new Date(premiumExpiresAt).toLocaleDateString()
     : null;
 
+  const isStandalonePremium = initialTab === 'premium';
+  const showWalletChrome = !isStandalonePremium && tab !== 'premium';
+  const activePremiumPlanMeta =
+    SERVER_PREMIUM_PLANS.find((p) => p.id === premiumPlan) || SERVER_PREMIUM_PLANS[0];
+  const selectedPremiumFormattedBdt = `৳${selectedPremium.bdt.toLocaleString('en-US')}`;
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[92vh] text-zinc-950">
+      <div
+        className={`w-full ${
+          tab === 'premium' ? 'max-w-md' : 'max-w-lg'
+        } bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden flex flex-col max-h-[92vh] text-zinc-950`}
+      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between bg-white">
           <div className="flex items-center gap-2.5">
@@ -474,134 +478,140 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
                   ? 'Buy Peace Coins'
                   : 'Host Wallet & Withdraw'}
               </h3>
-              <p className="text-[11px] text-zinc-500">
-                {tab === 'premium'
-                  ? 'Ad-Free ভিডিও ও বোনাস Coins · aamarPay / Paddle'
-                  : tab === 'buy'
-                  ? 'লাইভ ও ভিডিও গিফটের জন্য Peace Coins কিনুন'
-                  : `Host ${hostPercent}% Beans · Peaceverse24 ${appPercent}% · Min ৳${MIN_WITHDRAW_BDT}`}
-              </p>
+              {tab !== 'premium' && (
+                <p className="text-[11px] text-zinc-500">
+                  {tab === 'buy'
+                    ? 'লাইভ ও ভিডিও গিফটের জন্য Peace Coins কিনুন'
+                    : `Host ${hostPercent}% Beans · Peaceverse24 ${appPercent}% · Min ৳${MIN_WITHDRAW_BDT}`}
+                </p>
+              )}
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="w-10 h-10 rounded-full hover:bg-zinc-100 flex items-center justify-center text-zinc-700 cursor-pointer"
-            aria-label="Close Wallet"
+            aria-label={tab === 'premium' ? 'Close Premium' : 'Close Wallet'}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Country & Local Currency Auto-Detection Bar */}
-        <div className="p-4 bg-zinc-50 border-b border-zinc-200 space-y-3">
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <label
-                htmlFor="pv-country-currency-select"
-                className="inline-flex items-center gap-1.5 font-extrabold text-zinc-800"
-              >
-                <Globe className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-                <span>
-                  {flag} {countryName} ({currency})
-                </span>
-              </label>
-              <select
-                id="pv-country-currency-select"
-                value={countryCode}
-                onChange={(e) => {
+        {/* Country, Balance & Tabs — Hidden on Premium purchase view */}
+        {!isStandalonePremium && (
+          <div className="p-4 bg-zinc-50 border-b border-zinc-200 space-y-3">
+            {showWalletChrome && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label
+                      htmlFor="pv-country-currency-select"
+                      className="inline-flex items-center gap-1.5 font-extrabold text-zinc-800"
+                    >
+                      <Globe className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                      <span>
+                        {flag} {countryName} ({currency})
+                      </span>
+                    </label>
+                    <select
+                      id="pv-country-currency-select"
+                      value={countryCode}
+                      onChange={(e) => {
+                        setPendingSandbox(null);
+                        setCheckoutError(null);
+                        setCountryCode(e.target.value);
+                      }}
+                      className="h-9 px-2.5 rounded-lg border border-zinc-300 bg-white text-xs font-bold text-zinc-900 focus:outline-none focus:border-[#16A34A] cursor-pointer max-w-[190px]"
+                    >
+                      {countries.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.flag} {c.name} ({c.currency})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] bg-white rounded-xl border border-zinc-200 px-3 py-2">
+                    <span className="font-bold text-zinc-700">
+                      Gateway:{' '}
+                      <strong className="text-[#16A34A]">
+                        {gateway === 'aamarpay' ? 'aamarPay (Bangladesh)' : 'Paddle Worldwide'}
+                      </strong>
+                    </span>
+                    <span className="text-zinc-500 truncate">{countryProfile.localMethodsLabel}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="bg-white rounded-2xl border border-zinc-200 p-3">
+                    <p className="text-[11px] font-bold text-zinc-500">Your Peace Coins</p>
+                    <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1.5 mt-0.5 tabular-nums">
+                      <Coins className="w-4 h-4 text-[#16A34A]" />
+                      <span>{userCoins.toLocaleString()}</span>
+                    </p>
+                  </div>
+                  <div className="bg-white rounded-2xl border border-emerald-200 p-3">
+                    <p className="text-[11px] font-bold text-[#16A34A]">Host Total Beans (60%)</p>
+                    <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1.5 mt-0.5 tabular-nums">
+                      <Sparkles className="w-4 h-4 text-[#16A34A]" />
+                      <span>{userBeans.toLocaleString()}</span>
+                    </p>
+                    <p className="text-[10px] font-semibold text-zinc-500 tabular-nums">
+                      ≈ ৳{beansValueBdt.toLocaleString()} / ${beansValueUsd}
+                    </p>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* 3-Tab Switcher: Coin Shop | Premium | Withdraw */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
                   setPendingSandbox(null);
-                  setCheckoutError(null);
-                  setCountryCode(e.target.value);
+                  setTab('buy');
                 }}
-                className="h-9 px-2.5 rounded-lg border border-zinc-300 bg-white text-xs font-bold text-zinc-900 focus:outline-none focus:border-[#16A34A] cursor-pointer max-w-[190px]"
+                className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+                  tab === 'buy'
+                    ? 'bg-[#16A34A] text-white'
+                    : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+                }`}
               >
-                {countries.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.flag} {c.name} ({c.currency})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 text-[11px] bg-white rounded-xl border border-zinc-200 px-3 py-2">
-              <span className="font-bold text-zinc-700">
-                Gateway:{' '}
-                <strong className="text-[#16A34A]">
-                  {gateway === 'aamarpay' ? 'aamarPay (Bangladesh)' : 'Paddle Worldwide'}
-                </strong>
-              </span>
-              <span className="text-zinc-500 truncate">{countryProfile.localMethodsLabel}</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="bg-white rounded-2xl border border-zinc-200 p-3">
-              <p className="text-[11px] font-bold text-zinc-500">Your Peace Coins</p>
-              <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1.5 mt-0.5 tabular-nums">
-                <Coins className="w-4 h-4 text-[#16A34A]" />
-                <span>{userCoins.toLocaleString()}</span>
-              </p>
-            </div>
-            <div className="bg-white rounded-2xl border border-emerald-200 p-3">
-              <p className="text-[11px] font-bold text-[#16A34A]">Host Total Beans (60%)</p>
-              <p className="text-lg font-extrabold text-zinc-950 flex items-center gap-1.5 mt-0.5 tabular-nums">
-                <Sparkles className="w-4 h-4 text-[#16A34A]" />
-                <span>{userBeans.toLocaleString()}</span>
-              </p>
-              <p className="text-[10px] font-semibold text-zinc-500 tabular-nums">
-                ≈ ৳{beansValueBdt.toLocaleString()} / ${beansValueUsd}
-              </p>
+                Coin Shop
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingSandbox(null);
+                  setTab('premium');
+                }}
+                className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors inline-flex items-center justify-center gap-1 ${
+                  tab === 'premium'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+                }`}
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Premium</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingSandbox(null);
+                  setTab('withdraw');
+                }}
+                className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+                  tab === 'withdraw'
+                    ? 'bg-[#16A34A] text-white'
+                    : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+                }`}
+              >
+                Withdraw
+              </button>
             </div>
           </div>
-
-          {/* 3-Tab Switcher: Coin Shop | Premium | Host Wallet */}
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setPendingSandbox(null);
-                setTab('buy');
-              }}
-              className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
-                tab === 'buy'
-                  ? 'bg-[#16A34A] text-white'
-                  : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
-              }`}
-            >
-              Coin Shop
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPendingSandbox(null);
-                setTab('premium');
-              }}
-              className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors inline-flex items-center justify-center gap-1 ${
-                tab === 'premium'
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
-              }`}
-            >
-              <Crown className="w-3.5 h-3.5" />
-              <span>Premium</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPendingSandbox(null);
-                setTab('withdraw');
-              }}
-              className={`h-11 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
-                tab === 'withdraw'
-                  ? 'bg-[#16A34A] text-white'
-                  : 'bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-100'
-              }`}
-            >
-              Withdraw
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
@@ -758,65 +768,59 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
               </button>
             </div>
           ) : tab === 'premium' ? (
-            /* PREMIUM MEMBERSHIP TAB */
-            <div className="space-y-4">
+            /* STREAMLINED PREMIUM PURCHASE VIEW */
+            <div className="space-y-3.5">
               {isPremium && (
-                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <Crown className="w-5 h-5 text-amber-600 fill-amber-400 shrink-0" />
-                    <div>
-                      <p className="text-xs font-extrabold text-amber-950">
-                        Peaceverse24 Premium সক্রিয় আছে
-                      </p>
-                      <p className="text-[11px] text-amber-800">
-                        {premiumPlan === 'premium_annual' ? 'Annual Plan' : 'Monthly Plan'}
-                        {formattedExpiry ? ` · Valid until ${formattedExpiry}` : ''}
-                      </p>
-                    </div>
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Crown className="w-4 h-4 text-amber-600 fill-amber-400 shrink-0" />
+                    <p className="text-xs font-bold text-amber-950 truncate">
+                      সক্রিয় ({activePremiumPlanMeta.durationLabel})
+                      {formattedExpiry ? ` · ${formattedExpiry}` : ''}
+                    </p>
                   </div>
-                  <span className="text-[11px] font-extrabold text-amber-800">Ad-Free</span>
                 </div>
               )}
 
-              <div className="space-y-2.5">
-                {localizedPremiums.map((plan) => {
+              <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-800">
+                <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                <span>Premium Badge, 4K Streaming, No Ads</span>
+              </div>
+
+              <div className="space-y-2">
+                {SERVER_PREMIUM_PLANS.map((plan) => {
                   const active = selectedPremium.id === plan.id;
+                  const priceText = `৳${plan.bdt.toLocaleString('en-US')}`;
                   return (
                     <button
                       key={plan.id}
                       type="button"
-                      onClick={() => setSelectedPremium(plan)}
-                      className={`w-full p-4 rounded-2xl border text-left cursor-pointer transition-all ${
+                      onClick={() => {
+                        setPendingSandbox(null);
+                        setCheckoutError(null);
+                        setSelectedPremium(plan);
+                      }}
+                      className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-colors ${
                         active
-                          ? 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20'
+                          ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-500'
                           : 'border-zinc-200 bg-white hover:bg-zinc-50'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-extrabold text-zinc-950">{plan.title}</p>
-                          <p className="text-xs text-zinc-600 mt-0.5">{plan.titleBn}</p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <p className="text-base font-black text-amber-700 tabular-nums">
-                            {plan.price.formattedDisplay}
-                          </p>
-                          <p className="text-[10px] font-bold text-zinc-500">
-                            {plan.durationDays >= 365 ? 'per year' : 'per month'}
-                          </p>
-                        </div>
-                      </div>
-                      <ul className="mt-2.5 space-y-1">
-                        {plan.perks.map((perk) => (
-                          <li
-                            key={perk}
-                            className="text-[11px] text-zinc-700 flex items-center gap-1.5"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-                            <span>{perk}</span>
-                          </li>
-                        ))}
-                      </ul>
+                      <span className="flex items-center gap-2.5">
+                        <span
+                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                            active ? 'border-amber-600' : 'border-zinc-300'
+                          }`}
+                        >
+                          {active && <span className="w-2 h-2 rounded-full bg-amber-600" />}
+                        </span>
+                        <span className="text-sm font-extrabold text-zinc-950">
+                          {plan.durationLabel}
+                        </span>
+                      </span>
+                      <span className="text-sm font-black text-amber-700 tabular-nums shrink-0">
+                        {priceText}
+                      </span>
                     </button>
                   );
                 })}
@@ -828,22 +832,20 @@ export const YtWalletModal: React.FC<YtWalletModalProps> = ({
                 onClick={() =>
                   void startGatewayCheckout(
                     selectedPremium.id,
-                    selectedPremium.title,
-                    activePremiumPricing.formattedDisplay,
-                    'premium'
+                    selectedPremium.durationLabel,
+                    selectedPremiumFormattedBdt,
+                    'premium',
+                    true
                   )
                 }
-                className="w-full h-12 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+                className="w-full h-12 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm tabular-nums"
               >
                 {checkoutBusy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Crown className="w-4 h-4" />
+                  <Crown className="w-4 h-4 shrink-0" />
                 )}
-                <span>
-                  Subscribe {activePremiumPricing.formattedDisplay} via{' '}
-                  {isBD ? 'aamarPay (BD)' : `Paddle (${countryProfile.currency})`}
-                </span>
+                <span>Subscribe via aamarPay · {selectedPremiumFormattedBdt}</span>
               </button>
             </div>
           ) : (

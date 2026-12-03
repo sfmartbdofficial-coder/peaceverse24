@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Crown, MoreVertical, ShieldCheck } from 'lucide-react';
 
+import type { PlatformMonetizationPolicy } from '../../data/adminIntegrationsCatalog';
+
 export interface PublicMonetizationConfig {
   siteEnabled: boolean;
   adsenseEnabled: boolean;
@@ -20,6 +22,7 @@ export interface PublicMonetizationConfig {
   paddleConfigured: boolean;
   paddleClientToken: string;
   paddleEnv: 'production' | 'sandbox';
+  monetizationPolicy?: PlatformMonetizationPolicy;
 }
 
 let cachedConfig: PublicMonetizationConfig | null = null;

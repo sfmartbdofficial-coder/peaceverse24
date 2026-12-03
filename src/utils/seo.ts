@@ -2,6 +2,8 @@ export interface PageSeoInput {
   path: string;
   tab?: string;
   isAdminView?: boolean;
+  channelTitle?: string;
+  channelHandle?: string;
 }
 
 interface SeoMetadata {
@@ -17,13 +19,24 @@ const DEFAULT_DESCRIPTION =
 
 const CANONICAL_PRODUCTION_ORIGIN = 'https://peaceverse24.com';
 
-function resolveSeoMetadata({ path, tab, isAdminView }: PageSeoInput): SeoMetadata {
+function resolveSeoMetadata({ path, tab, isAdminView, channelTitle, channelHandle }: PageSeoInput): SeoMetadata {
   if (isAdminView || path.startsWith('/admin')) {
     return {
       title: 'PeaceVerse24 - Admin Portal',
       description: DEFAULT_DESCRIPTION,
       canonicalPath: '/',
       robots: 'noindex, nofollow',
+    };
+  }
+
+  if (path.startsWith('/@') || channelHandle) {
+    const rawSeg = channelHandle || path.slice(2).split('/')[0] || '';
+    const cleanHandle = rawSeg.replace(/^@+/, '').trim() || 'channel';
+    const label = channelTitle?.trim() ? `${channelTitle.trim()} (@${cleanHandle})` : `@${cleanHandle}`;
+    return {
+      title: `${label} — Peaceverse24`,
+      description: `${label} চ্যানেলের ভিডিও, শর্টস এবং লাইভ দেখুন ও সাবস্ক্রাইব করুন Peaceverse24-এ।`,
+      canonicalPath: `/@${encodeURIComponent(cleanHandle)}`,
     };
   }
 

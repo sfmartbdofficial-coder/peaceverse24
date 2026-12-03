@@ -38,7 +38,7 @@ function formatCompactViews(views?: number): string {
   const n = typeof views === 'number' ? views : 0;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M views`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K views`;
-  return `${Math.max(1, n)} views`;
+  return `${Math.max(0, n)} views`;
 }
 
 export const YtVideoCard: React.FC<YtVideoCardProps> = ({
@@ -77,7 +77,10 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
   const commentsCount = post.comments?.length ?? 0;
 
   return (
-    <article className="bg-white border-b sm:border sm:border-zinc-200 sm:rounded-2xl overflow-hidden flex flex-col">
+    <article
+      id={`post-${post.id}`}
+      className="bg-white border-b sm:border sm:border-zinc-200 sm:rounded-2xl overflow-hidden flex flex-col"
+    >
       {/* 16:9 Video Thumbnail */}
       <div
         role="button"

@@ -45,7 +45,6 @@ interface YtHomeFeedProps {
   onOpenReportBlock: (post: PostItem) => void;
   onDeleteVideo?: (post: PostItem) => void;
   onOpenUpload: () => void;
-  onOpenEmailAuth?: () => void;
   onOpenLive?: () => void;
   onOpenUserProfile?: (user: SearchedUserProfile) => void;
   onClearSearch?: () => void;
@@ -110,7 +109,7 @@ const ShortShelfCard: React.FC<{
           {post.contentBangla || 'Peace Short'}
         </p>
         <p className="text-[10px] text-white/75 mt-0.5 truncate">
-          {post.viewsCount ? `${post.viewsCount.toLocaleString()} views` : post.author.name}
+          {Math.max(0, post.viewsCount ?? 0).toLocaleString()} views · {post.author.name}
         </p>
       </div>
     </button>
@@ -204,7 +203,6 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onOpenReportBlock,
   onDeleteVideo,
   onOpenUpload,
-  onOpenEmailAuth,
   onOpenLive,
   onOpenUserProfile,
   onClearSearch,
@@ -804,22 +802,6 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
               </React.Fragment>
             );
           })}
-        </div>
-      )}
-
-      {/* Optional Email + Password Sign In below feed (for users without Gmail) */}
-      {!isAuthenticated && onOpenEmailAuth && (
-        <div className="px-4 pt-8 pb-4 text-center">
-          <div className="inline-flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-600">
-            <span>Don&apos;t have Gmail?</span>
-            <button
-              type="button"
-              onClick={onOpenEmailAuth}
-              className="font-extrabold text-[#16A34A] hover:underline cursor-pointer"
-            >
-              Optional Email + Password Sign In
-            </button>
-          </div>
         </div>
       )}
     </div>

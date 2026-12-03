@@ -1905,7 +1905,7 @@ export const YtPeaceLiveView: React.FC<YtPeaceLiveViewProps> = ({
   const pkTotal = pk ? Math.max(1, pk.hostScore + pk.challengerScore) : 1;
   const hostPct = pk ? Math.round((pk.hostScore / pkTotal) * 100) : 50;
   const hostLeading = !pk || pk.hostScore >= pk.challengerScore;
-  const currentLikes = roomLikesMap[activeRoom.id] ?? 1200;
+  const currentLikes = roomLikesMap[activeRoom.id] ?? activeRoom.likesCount ?? 0;
 
   void followsTick;
   const isFollowingHost =

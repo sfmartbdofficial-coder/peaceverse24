@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   Video,
@@ -62,6 +62,10 @@ import {
   PostItem,
   UserProfile,
 } from '../../types';
+import type {
+  CreatorMonetizationApplication,
+  PlatformMonetizationPolicy,
+} from '../../data/adminIntegrationsCatalog';
 import {
   ChannelGiftRecord,
   ChannelSubscriberEntry,
@@ -167,7 +171,7 @@ function buildHandle(raw?: string, fallbackName?: string): string {
 }
 
 function estimatePostWatchHours(post: PostItem): number {
-  const views = Math.max(0, post.viewsCount || 1);
+  const views = Math.max(0, post.viewsCount || 0);
   const sec =
     post.durationSeconds && post.durationSeconds > 0
       ? post.durationSeconds
@@ -399,6 +403,37 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
   const [confirmDeleteChannel, setConfirmDeleteChannel] = useState(false);
   const [deletingChannel, setDeletingChannel] = useState(false);
 
+  // ---------------- CREATOR MONETIZATION POLICY & APPLICATION ----------------
+  const [monetizationPolicy, setMonetizationPolicy] = useState<PlatformMonetizationPolicy>({
+    monetizationEnabled: true,
+    minSubscribers: 500,
+    minWatchHours: 1000,
+    creatorVideoSharePct: 55,
+    creatorShortsSharePct: 45,
+    creatorGiftSharePct: 60,
+    minWithdrawalUsd: 10,
+    updatedAt: '',
+  });
+  const [monetizationApp, setMonetizationApp] = useState<CreatorMonetizationApplication | null>(null);
+  const [applyingMonetization, setApplyingMonetization] = useState(false);
+  const [monetizationNotice, setMonetizationNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const uid = encodeURIComponent(userProfile.id || channelIdKey);
+    fetch(`/api/monetization/status?userId=${uid}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: any) => {
+        if (!active || !data?.ok) return;
+        if (data.policy) setMonetizationPolicy(data.policy);
+        if (data.application !== undefined) setMonetizationApp(data.application || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [userProfile.id, channelIdKey, section]);
+
   // ---------------- COMPUTED METRICS ----------------
   const sortedPostsLatest = useMemo(
     () => [...myPosts].sort((a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0)),
@@ -408,7 +443,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
   const latestPost = sortedPostsLatest[0] || null;
 
   const totalViews = useMemo(
-    () => myPosts.reduce((sum, p) => sum + (p.viewsCount || 1), 0),
+    () => myPosts.reduce((sum, p) => sum + Math.max(0, p.viewsCount || 0), 0),
     [myPosts]
   );
   const totalLikes = useMemo(
@@ -423,10 +458,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
     () => myPosts.reduce((sum, p) => sum + estimatePostWatchHours(p), 0),
     [myPosts]
   );
-  const subscribersCount = Math.max(
-    mySubscribers.length,
-    myPosts[0]?.channelSubscribers || 0
-  );
+  const subscribersCount = mySubscribers.length;
   const beansBalance = userProfile.beansBalance ?? userProfile.earnedCoins ?? 0;
   const coinsBalance = userProfile.goldenCoins ?? 0;
 
@@ -521,9 +553,9 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
         : analyticsPeriod === '90d'
         ? 0.9
         : 1;
-    const rawViews = scopedAnalyticsPosts.reduce((s, p) => s + (p.viewsCount || 1), 0);
+    const rawViews = scopedAnalyticsPosts.reduce((s, p) => s + Math.max(0, p.viewsCount || 0), 0);
     const rawWatch = scopedAnalyticsPosts.reduce((s, p) => s + estimatePostWatchHours(p), 0);
-    const views = scopedAnalyticsPosts.length === 0 ? 0 : Math.max(scopedAnalyticsPosts.length, Math.round(rawViews * periodFactor));
+    const views = scopedAnalyticsPosts.length === 0 ? 0 : Math.round(rawViews * periodFactor);
     const watchHours = scopedAnalyticsPosts.length === 0 ? 0 : Number((rawWatch * periodFactor).toFixed(1));
     const subs = analyticsVideoId === 'all' ? subscribersCount : Math.round(subscribersCount * 0.25);
     const beans =
@@ -1321,7 +1353,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                         <div className="py-2.5 flex items-center justify-between">
                           <span className="text-neutral-600">Views</span>
                           <span className="font-bold text-neutral-950 tabular-nums">
-                            {(latestPost.viewsCount || 1).toLocaleString()}
+                            {Math.max(0, latestPost.viewsCount ?? 0).toLocaleString()}
                           </span>
                         </div>
                         <div className="py-2.5 flex items-center justify-between">
@@ -1339,13 +1371,15 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                         <div className="py-2.5 flex items-center justify-between">
                           <span className="text-neutral-600">Engagement rate</span>
                           <span className="font-bold text-[#16A34A] tabular-nums">
-                            {(
-                              (((latestPost.reactions?.total || 0) +
-                                (latestPost.comments?.length || 0) +
-                                (latestPost.sharesCount || 0)) /
-                                Math.max(1, latestPost.viewsCount || 1)) *
-                              100
-                            ).toFixed(1)}
+                            {(latestPost.viewsCount || 0) > 0
+                              ? (
+                                  (((latestPost.reactions?.total || 0) +
+                                    (latestPost.comments?.length || 0) +
+                                    (latestPost.sharesCount || 0)) /
+                                    Math.max(1, latestPost.viewsCount || 0)) *
+                                  100
+                                ).toFixed(1)
+                              : '0.0'}
                             %
                           </span>
                         </div>
@@ -1433,7 +1467,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                                 {p.contentBangla}
                               </span>
                               <span className="text-neutral-500 tabular-nums shrink-0">
-                                {(p.viewsCount || 1).toLocaleString()}
+                                {Math.max(0, p.viewsCount ?? 0).toLocaleString()}
                               </span>
                             </button>
                           ))}
@@ -2004,7 +2038,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                                 </td>
 
                                 <td className="py-3 px-3 text-right font-mono tabular-nums font-bold">
-                                  {(post.viewsCount || 1).toLocaleString()}
+                                  {Math.max(0, post.viewsCount ?? 0).toLocaleString()}
                                 </td>
 
                                 <td className="py-3 px-3 text-right font-mono tabular-nums hidden sm:table-cell">
@@ -2181,7 +2215,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                         {videosOnly.length}
                       </p>
                       <p className="text-[11px] text-neutral-500 mt-1 tabular-nums">
-                        {videosOnly.reduce((s, p) => s + (p.viewsCount || 1), 0).toLocaleString()} views
+                        {videosOnly.reduce((s, p) => s + Math.max(0, p.viewsCount || 0), 0).toLocaleString()} views
                       </p>
                     </div>
                     <div className="bg-white border border-neutral-200 rounded-xl p-4">
@@ -2190,7 +2224,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                         {shortsOnly.length}
                       </p>
                       <p className="text-[11px] text-neutral-500 mt-1 tabular-nums">
-                        {shortsOnly.reduce((s, p) => s + (p.viewsCount || 1), 0).toLocaleString()} views
+                        {shortsOnly.reduce((s, p) => s + Math.max(0, p.viewsCount || 0), 0).toLocaleString()} views
                       </p>
                     </div>
                     <div className="bg-white border border-neutral-200 rounded-xl p-4">
@@ -2224,7 +2258,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                                 {p.contentBangla}
                               </td>
                               <td className="py-3 px-3 text-right font-mono tabular-nums">
-                                {(p.viewsCount || 1).toLocaleString()}
+                                {Math.max(0, p.viewsCount ?? 0).toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-right font-mono tabular-nums">
                                 {estimatePostWatchHours(p).toFixed(1)}
@@ -2261,7 +2295,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                       {STUDIO_CATEGORIES.map((cat) => {
                         const catPosts = myPosts.filter((p) => p.category === cat);
                         if (catPosts.length === 0) return null;
-                        const catViews = catPosts.reduce((s, p) => s + (p.viewsCount || 1), 0);
+                        const catViews = catPosts.reduce((s, p) => s + Math.max(0, p.viewsCount || 0), 0);
                         return (
                           <div key={cat} className="flex items-center justify-between">
                             <span className="font-bold text-neutral-800">{cat}</span>
@@ -2770,55 +2804,104 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                   <h1 className="text-xl sm:text-2xl font-extrabold text-neutral-950">
                     Earn on Peaceverse24
                   </h1>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    1 Coin = ৳2 / $0.015 · Creators keep 60% as withdrawable Beans
+                  <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
+                    Videos: {monetizationPolicy.creatorVideoSharePct}% · Shorts:{' '}
+                    {monetizationPolicy.creatorShortsSharePct}% · Live Gifts:{' '}
+                    {monetizationPolicy.creatorGiftSharePct}% Creator Share (Min Payout $
+                    {monetizationPolicy.minWithdrawalUsd})
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenWallet}
-                  className="h-9 px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer"
                 >
                   Open Wallet &amp; Cashout
                 </button>
               </div>
 
+              {/* Revenue Split Breakdown Across All 3 Streams */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4">
-                  <p className="text-xs font-bold text-[#16A34A]">Withdrawable Beans (60%)</p>
+                  <p className="text-xs font-bold text-[#16A34A] tabular-nums">
+                    Live Gifts &amp; Coins ({monetizationPolicy.creatorGiftSharePct}% Share)
+                  </p>
                   <p className="text-2xl font-extrabold text-neutral-950 tabular-nums mt-1">
-                    {beansBalance.toLocaleString()}
+                    {beansBalance.toLocaleString()} Beans
+                  </p>
+                  <p className="text-[11px] text-emerald-900 mt-1">
+                    Active at 0 subscribers · Platform {100 - monetizationPolicy.creatorGiftSharePct}%
                   </p>
                 </div>
                 <div className="bg-white border border-neutral-200 rounded-xl p-4">
-                  <p className="text-xs font-bold text-neutral-500">Available Coins</p>
+                  <p className="text-xs font-bold text-neutral-500 tabular-nums">
+                    Long Video Ads ({monetizationPolicy.creatorVideoSharePct}% Share)
+                  </p>
                   <p className="text-2xl font-extrabold text-neutral-950 tabular-nums mt-1">
-                    {coinsBalance.toLocaleString()}
+                    {monetizationPolicy.creatorVideoSharePct}% Creator
+                  </p>
+                  <p className="text-[11px] text-neutral-500 mt-1 tabular-nums">
+                    Platform fee {100 - monetizationPolicy.creatorVideoSharePct}% · Needs{' '}
+                    {monetizationPolicy.minSubscribers.toLocaleString()} subs
                   </p>
                 </div>
                 <div className="bg-white border border-neutral-200 rounded-xl p-4">
-                  <p className="text-xs font-bold text-neutral-500">Gifts Received</p>
+                  <p className="text-xs font-bold text-neutral-500 tabular-nums">
+                    Shorts Ad Pool ({monetizationPolicy.creatorShortsSharePct}% Share)
+                  </p>
                   <p className="text-2xl font-extrabold text-neutral-950 tabular-nums mt-1">
-                    {receivedGifts.length.toLocaleString()}
+                    {monetizationPolicy.creatorShortsSharePct}% Creator
+                  </p>
+                  <p className="text-[11px] text-neutral-500 mt-1 tabular-nums">
+                    Available Coins: {coinsBalance.toLocaleString()} · Gifts: {receivedGifts.length}
                   </p>
                 </div>
               </div>
 
               <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-4">
-                <h2 className="text-sm font-extrabold text-neutral-950">
-                  Creator Partner &amp; Payout Milestones
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-extrabold text-neutral-950">
+                    Channel Partner &amp; Ad Monetization Eligibility
+                  </h2>
+                  {monetizationApp && (
+                    <span
+                      className={`text-xs font-extrabold px-2.5 py-1 rounded-full uppercase ${
+                        monetizationApp.status === 'approved'
+                          ? 'bg-emerald-50 text-[#16A34A]'
+                          : monetizationApp.status === 'rejected'
+                          ? 'bg-red-50 text-[#DC2626]'
+                          : 'bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {monetizationApp.status === 'approved'
+                        ? 'Partner Approved'
+                        : monetizationApp.status === 'rejected'
+                        ? 'Needs Update'
+                        : 'Pending Review'}
+                    </span>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between font-bold">
                       <span>Subscribers milestone</span>
-                      <span className="tabular-nums">{subscribersCount} / 1,000</span>
+                      <span className="tabular-nums">
+                        {subscribersCount.toLocaleString()} /{' '}
+                        {monetizationPolicy.minSubscribers.toLocaleString()}
+                      </span>
                     </div>
                     <div className="h-2 rounded-full bg-neutral-100 overflow-hidden">
                       <div
                         className="h-full bg-[#16A34A]"
-                        style={{ width: `${Math.min(100, (subscribersCount / 1000) * 100)}%` }}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            monetizationPolicy.minSubscribers > 0
+                              ? (subscribersCount / monetizationPolicy.minSubscribers) * 100
+                              : 100
+                          )}%`,
+                        }}
                       />
                     </div>
                   </div>
@@ -2826,38 +2909,107 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between font-bold">
                       <span>Public watch hours</span>
-                      <span className="tabular-nums">{totalWatchHours.toFixed(1)} / 4,000</span>
+                      <span className="tabular-nums">
+                        {totalWatchHours.toFixed(1)} /{' '}
+                        {monetizationPolicy.minWatchHours.toLocaleString()}
+                      </span>
                     </div>
                     <div className="h-2 rounded-full bg-neutral-100 overflow-hidden">
                       <div
                         className="h-full bg-[#16A34A]"
-                        style={{ width: `${Math.min(100, (totalWatchHours / 4000) * 100)}%` }}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            monetizationPolicy.minWatchHours > 0
+                              ? (totalWatchHours / monetizationPolicy.minWatchHours) * 100
+                              : 100
+                          )}%`,
+                        }}
                       />
                     </div>
                   </div>
                 </div>
 
+                {monetizationNotice && (
+                  <p className="text-xs font-bold text-[#16A34A]">{monetizationNotice}</p>
+                )}
+
                 <div className="pt-2 border-t border-neutral-200 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="space-y-1">
                     <p className="font-bold text-neutral-900">
-                      Live Gifting &amp; Beans Earning: Active at 0 subscribers
+                      Live Gifting &amp; Beans Earning: Active at 0 subscribers (
+                      {monetizationPolicy.creatorGiftSharePct}% Creator)
                     </p>
                     <p className="text-neutral-500">
                       18+ NID Verification: {isVerified ? 'Verified' : 'Optional for payout badge'}
                     </p>
                   </div>
-                  {!isVerified && (
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        setSettingsTab('nid');
-                        setSection('settings');
+                      disabled={
+                        applyingMonetization ||
+                        !monetizationPolicy.monetizationEnabled ||
+                        monetizationApp?.status === 'approved' ||
+                        subscribersCount < monetizationPolicy.minSubscribers ||
+                        totalWatchHours < monetizationPolicy.minWatchHours
+                      }
+                      onClick={async () => {
+                        setApplyingMonetization(true);
+                        setMonetizationNotice(null);
+                        try {
+                          const res = await fetch('/api/monetization/apply', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              userId: userProfile.id || channelIdKey,
+                              channelName: resolvedChannelName,
+                              channelHandle: resolvedHandle,
+                              subscribersCount,
+                              watchHours: totalWatchHours,
+                            }),
+                          });
+                          const data: any = await res.json().catch(() => null);
+                          if (res.ok && data?.ok && data?.application) {
+                            setMonetizationApp(data.application);
+                            setMonetizationNotice(
+                              'মনিটাইজেশন আবেদন সফলভাবে জমা হয়েছে! অ্যাডমিন রিভিউয়ের পর চালু হবে।'
+                            );
+                          } else {
+                            setMonetizationNotice(
+                              data?.error || 'আবেদন জমা দেওয়া যায়নি।'
+                            );
+                          }
+                        } catch {
+                          setMonetizationNotice('নেটওয়ার্ক সমস্যার কারণে আবেদন যায়নি।');
+                        } finally {
+                          setApplyingMonetization(false);
+                        }
                       }}
-                      className="h-8 px-3 rounded-lg bg-neutral-950 text-white text-xs font-bold cursor-pointer"
+                      className="min-h-[44px] px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
                     >
-                      Verify 18+ NID
+                      {monetizationApp?.status === 'approved'
+                        ? 'Ad Monetization Active'
+                        : monetizationApp?.status === 'pending'
+                        ? 'Application Under Review'
+                        : subscribersCount >= monetizationPolicy.minSubscribers &&
+                          totalWatchHours >= monetizationPolicy.minWatchHours
+                        ? 'Apply for Ad Monetization'
+                        : `Unlock at ${monetizationPolicy.minSubscribers.toLocaleString()} Subs`}
                     </button>
-                  )}
+                    {!isVerified && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsTab('nid');
+                          setSection('settings');
+                        }}
+                        className="min-h-[44px] px-3 rounded-lg bg-neutral-950 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Verify 18+ NID
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

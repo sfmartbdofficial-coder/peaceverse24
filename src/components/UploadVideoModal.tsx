@@ -55,7 +55,7 @@ export const UploadVideoModal: React.FC<UploadVideoModalProps> = ({
       titleBangla: titleBangla.trim(),
       category: category,
       duration: '10:00',
-      views: '1',
+      views: '0',
       timestamp: 'Just now',
       thumbnail: `https://img.youtube.com/vi/${youtubeId.trim()}/hqdefault.jpg`,
       youtubeId: youtubeId.trim(),
@@ -64,7 +64,7 @@ export const UploadVideoModal: React.FC<UploadVideoModalProps> = ({
         name: channelName.trim() || 'Halal Creator',
         avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
         verified: true,
-        subscribers: '1K',
+        subscribers: '0',
         isSubscribed: true,
       },
       description: description.trim() || '100% Halal Islamic content uploaded to Peaceverse24.com.',
@@ -72,7 +72,7 @@ export const UploadVideoModal: React.FC<UploadVideoModalProps> = ({
       translationSnippet: translationSnippet.trim() || undefined,
       reference: 'Peaceverse24.com User Submission',
       tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
-      likes: '1',
+      likes: '0',
     };
 
     onUploadSuccess(newVideo);

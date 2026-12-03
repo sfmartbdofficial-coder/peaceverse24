@@ -1,7 +1,7 @@
 /* Peaceverse24 Offline Caching + Firebase Cloud Messaging & Instant Push Service Worker */
 
-const STATIC_CACHE = 'peaceverse24-shell-v16';
-const RUNTIME_CACHE = 'peaceverse24-runtime-v16';
+const STATIC_CACHE = 'peaceverse24-shell-v17';
+const RUNTIME_CACHE = 'peaceverse24-runtime-v17';
 const ACTIVE_CACHES = [STATIC_CACHE];
 
 const SHELL_ASSETS = [
@@ -26,23 +26,28 @@ try {
           firebase.initializeApp(event.data.config);
           messaging = firebase.messaging();
           messaging.onBackgroundMessage((payload) => {
-      const notif = payload.notification || {};
-      const data = payload.data || {};
-      const title = notif.title || data.title || 'Peaceverse24 নতুন আপডেট';
-      const options = {
-        body: notif.body || data.body || 'নতুন হালাল কনটেন্ট দেখুন',
-        icon: data.icon || '/icon-192.png',
-        badge: '/icon-192.png',
-        image: notif.image || data.image || undefined,
-        vibrate: data.vibrate === 'false' ? undefined : [200, 100, 200],
-        tag: data.postId ? `peaceverse-${data.postId}` : `peaceverse-${Date.now()}`,
-        renotify: true,
-        data: {
-          url: data.link || data.url || '/',
-          postId: data.postId || '',
-        },
-      };
-      return self.registration.showNotification(title, options);
+            const notif = payload.notification || {};
+            const data = payload.data || {};
+            const postId = data.postId || '';
+            const targetUrl =
+              data.link ||
+              data.url ||
+              (postId ? `/?postId=${encodeURIComponent(postId)}` : '/');
+            const title = notif.title || data.title || 'নতুন পোস্ট আসছে, দেখে আসুন';
+            const options = {
+              body: notif.body || data.body || 'নতুন ছবি বা ভিডিও দেখতে এখনই ট্যাপ করুন',
+              icon: data.icon || notif.icon || '/icon-192.png',
+              badge: '/icon-192.png',
+              image: notif.image || data.image || undefined,
+              vibrate: data.vibrate === 'false' ? undefined : [200, 100, 200],
+              tag: postId ? `peaceverse-${postId}` : `peaceverse-${Date.now()}`,
+              renotify: true,
+              data: {
+                url: targetUrl,
+                postId,
+              },
+            };
+            return self.registration.showNotification(title, options);
           });
         }
       } catch (_initErr) {}
@@ -136,32 +141,47 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// Standard Web Push handler (works even when app is closed)
+// Standard Web Push handler (works even when app is closed or SW cold-started)
 self.addEventListener('push', (event) => {
   let payload = {};
   try {
     payload = event.data ? event.data.json() : {};
   } catch {
     payload = {
-      title: 'Peaceverse24',
-      body: event.data ? event.data.text() : 'নতুন নোটিফিকেশন এসেছে',
+      title: 'নতুন পোস্ট আসছে, দেখে আসুন',
+      body: event.data ? event.data.text() : 'নতুন ছবি বা ভিডিও দেখতে এখনই ট্যাপ করুন',
     };
   }
 
+  // Avoid duplicate notification if firebase-messaging-compat already registered and owns this FCM message
+  const isFcmPayload = Boolean(payload && (payload.from || payload.fcmMessageId || payload.FCM_MSG));
+  if (messaging !== null && isFcmPayload) {
+    return;
+  }
+
   const notif = payload.notification || payload;
-  const title = notif.title || 'Peaceverse24 ব্রডকাস্ট';
+  const data = payload.data || {};
+  const postId = data.postId || notif.postId || '';
+  const targetUrl =
+    data.link ||
+    data.url ||
+    notif.link ||
+    notif.url ||
+    (postId ? `/?postId=${encodeURIComponent(postId)}` : '/');
+
+  const title = notif.title || data.title || 'নতুন পোস্ট আসছে, দেখে আসুন';
   const options = {
-    body: notif.body || '১০০% হালাল পণ্যের নতুন কালেকশন দেখুন',
-    icon: notif.icon || '/icon-192.png',
+    body: notif.body || data.body || 'নতুন ছবি বা ভিডিও দেখতে এখনই ট্যাপ করুন',
+    icon: notif.icon || data.icon || '/icon-192.png',
     badge: '/icon-192.png',
-    image: notif.image || undefined,
+    image: notif.image || data.image || undefined,
     vibrate: notif.vibrate === false ? undefined : [200, 100, 200],
     silent: notif.sound === false,
-    tag: notif.postId ? `peaceverse-${notif.postId}` : `peaceverse-push-${Date.now()}`,
+    tag: postId ? `peaceverse-${postId}` : `peaceverse-push-${Date.now()}`,
     renotify: true,
     data: {
-      url: notif.link || notif.url || '/',
-      postId: notif.postId || '',
+      url: targetUrl,
+      postId,
     },
   };
 
@@ -200,9 +220,11 @@ self.addEventListener('message', (event) => {
 
   if (event.data && event.data.type === 'PEACEVERSE_SHOW_PUSH') {
     const { title, body, image, icon, link, postId, vibrate, sound } = event.data.payload || {};
+    const targetUrl =
+      link || (postId ? `/?postId=${encodeURIComponent(postId)}` : '/');
     event.waitUntil(
-      self.registration.showNotification(title || 'Peaceverse24', {
-        body: body || '',
+      self.registration.showNotification(title || 'নতুন পোস্ট আসছে, দেখে আসুন', {
+        body: body || 'নতুন ছবি বা ভিডিও দেখতে এখনই ট্যাপ করুন',
         icon: icon || '/icon-192.png',
         badge: '/icon-192.png',
         image: image || undefined,
@@ -211,7 +233,7 @@ self.addEventListener('message', (event) => {
         tag: postId ? `peaceverse-${postId}` : `peaceverse-${Date.now()}`,
         renotify: true,
         data: {
-          url: link || '/',
+          url: targetUrl,
           postId: postId || '',
         },
       })
@@ -219,13 +241,27 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// Notification click: focus existing Peaceverse tab or open target post
+// Notification click: focus existing Peaceverse tab or open target post directly
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const targetUrl = data.postId
-    ? `/?postId=${encodeURIComponent(data.postId)}`
-    : data.url || '/';
+  const fcmMsg = data.FCM_MSG || {};
+  const fcmData = fcmMsg.data || {};
+  const fcmOptions = fcmMsg.fcmOptions || {};
+
+  let postId = data.postId || fcmData.postId || '';
+  const rawLink = data.url || fcmData.link || fcmData.url || fcmOptions.link || '';
+
+  if (!postId && rawLink) {
+    try {
+      const parsed = new URL(rawLink, self.location.origin);
+      postId = parsed.searchParams.get('postId') || '';
+    } catch {}
+  }
+
+  const targetUrl = postId
+    ? `/?postId=${encodeURIComponent(postId)}`
+    : rawLink || '/';
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -234,7 +270,7 @@ self.addEventListener('notificationclick', (event) => {
           client.focus();
           client.postMessage({
             type: 'PEACEVERSE_OPEN_POST',
-            postId: data.postId || '',
+            postId: postId || '',
             url: targetUrl,
           });
           return;
@@ -320,4 +356,3 @@ function checkSwPrayerTime() {
 }
 
 setInterval(checkSwPrayerTime, 60 * 1000);
-

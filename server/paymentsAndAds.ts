@@ -3,8 +3,11 @@ import fs from 'fs';
 import path from 'path';
 import type { Express, Request, Response } from 'express';
 import {
+  getCreatorMonetizationApplication,
+  getPlatformMonetizationPolicy,
   getPublicMonetizationControls,
   getResolvedAdminServiceSecrets,
+  submitMonetizationApplication,
 } from './adminHub';
 import {
   GLOBAL_CURRENCY_COUNTRIES,
@@ -19,6 +22,7 @@ import type {
   BoostCampaignRecord,
   BoostDraftInput,
   BoostGoalType,
+  PremiumPlanId,
 } from '../src/types';
 
 export interface PaymentOrderRecord {
@@ -38,7 +42,7 @@ export interface PaymentOrderRecord {
   itemId: string;
   kind: 'coins' | 'premium' | 'boost';
   coinsToCredit: number;
-  premiumPlanId?: 'premium_monthly' | 'premium_annual';
+  premiumPlanId?: PremiumPlanId;
   premiumDays?: number;
   boostPlanId?: 'boost_starter' | 'boost_growth' | 'boost_viral' | 'boost_mega';
   boostDurationDays?: number;
@@ -468,6 +472,7 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
       siteEnabled: controls.siteEnabled,
       adsenseEnabled: controls.adsenseEnabled,
       admobEnabled: controls.admobEnabled,
+      monetizationPolicy: controls.monetizationPolicy,
       adsenseClientId,
       monetagMetaContent: '050a12a50671f85f82e042de0d7f4a70',
       monetagZoneId,
@@ -1205,5 +1210,42 @@ export function registerPaymentAndAdsRoutes(app: Express): void {
     item.status = nextStatus;
     saveBoostCampaign(item);
     return res.json({ ok: true, campaign: item });
+  });
+
+  // 16. Creator Monetization Status & Application Endpoints
+  app.get('/api/monetization/status', (req: Request, res: Response) => {
+    const userId = sanitizeSafeString(req.query.userId || '', 128);
+    const policy = getPlatformMonetizationPolicy();
+    const application = userId ? getCreatorMonetizationApplication(userId) : null;
+    return res.json({ ok: true, policy, application });
+  });
+
+  app.post('/api/monetization/apply', (req: Request, res: Response) => {
+    const userId = sanitizeSafeString(req.body?.userId || '', 128);
+    const channelName = sanitizeSafeString(req.body?.channelName || '', 80);
+    const channelHandle = sanitizeSafeString(req.body?.channelHandle || '', 50);
+    const subscribersCount = Number(req.body?.subscribersCount || 0);
+    const watchHours = Number(req.body?.watchHours || 0);
+
+    const result = submitMonetizationApplication({
+      userId,
+      channelName,
+      channelHandle,
+      subscribersCount,
+      watchHours,
+    });
+
+    if (!result.ok) {
+      return res.status(400).json({
+        ok: false,
+        error: result.error,
+        policy: getPlatformMonetizationPolicy(),
+      });
+    }
+    return res.json({
+      ok: true,
+      policy: getPlatformMonetizationPolicy(),
+      application: result.application,
+    });
   });
 }

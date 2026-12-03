@@ -30,6 +30,7 @@ import { useResolvedMediaUrl, useAttachVideoSrc, isBunnyEmbedUrl } from '../../l
 import { isDefaultGeneratedAvatar } from '../../lib/firebase';
 import {
   BellNotificationPref,
+  fetchMySubscribersFromFirestore,
   getChannelBellPref,
   setChannelBellPref,
 } from '../../lib/channelExtras';
@@ -60,6 +61,7 @@ interface YtVideoWatchModalProps {
   onOpenPremium?: () => void;
   boostCampaigns?: BoostCampaignRecord[];
   onOpenBoost?: (post?: PostItem | null) => void;
+  followsTick?: number;
 }
 
 function formatCompactCount(num?: number): string {
@@ -206,7 +208,7 @@ const RelatedVideoRowCard: React.FC<{
             {video.contentBangla || 'Peaceverse24 Video'}
           </h4>
           <p className="text-xs text-zinc-600 mt-0.5 truncate">
-            {video.author.name} · {formatCompactCount(video.viewsCount || 1)} views ·{' '}
+            {video.author.name} · {formatCompactCount(video.viewsCount ?? 0)} views ·{' '}
             {video.timeAgo || 'Just now'}
           </p>
         </div>
@@ -245,6 +247,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   onOpenPremium,
   boostCampaigns = [],
   onOpenBoost,
+  followsTick = 0,
 }) => {
   const [bgMusicMuted, setBgMusicMuted] = useState(false);
   const [bgMusicPlaying, setBgMusicPlaying] = useState(false);
@@ -274,6 +277,39 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   const bgVolume = Math.max(0, Math.min(1, (post?.backgroundMusic?.volume ?? 70) / 100));
 
   useAttachVideoSrc(videoRef, isPlayableVideo ? resolvedMedia : undefined);
+
+  const [liveSubscribersCount, setLiveSubscribersCount] = useState<number>(() =>
+    post?.id?.startsWith('pv-yt-') ? Math.max(0, post.channelSubscribers ?? 0) : 0
+  );
+
+  React.useEffect(() => {
+    if (!post) {
+      setLiveSubscribersCount(0);
+      return;
+    }
+    if (post.id.startsWith('pv-yt-')) {
+      setLiveSubscribersCount(Math.max(0, post.channelSubscribers ?? 0) + (isSubscribed ? 1 : 0));
+      return;
+    }
+    let active = true;
+    const baseSub =
+      typeof post.channelSubscribers === 'number' && post.channelSubscribers !== 120
+        ? Math.max(0, post.channelSubscribers)
+        : 0;
+    setLiveSubscribersCount(baseSub);
+    fetchMySubscribersFromFirestore(post.authorId, post.author.name)
+      .then((subs) => {
+        if (!active) return;
+        const realCount = subs.length;
+        setLiveSubscribersCount(Math.max(realCount, isSubscribed ? 1 : 0));
+      })
+      .catch(() => {
+        if (active) setLiveSubscribersCount(isSubscribed ? 1 : baseSub);
+      });
+    return () => {
+      active = false;
+    };
+  }, [post?.id, post?.authorId, post?.author?.name, post?.channelSubscribers, isSubscribed, followsTick]);
 
   React.useEffect(() => {
     setBellOpen(false);
@@ -457,7 +493,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                   {getHandleFromAuthor(post.author.name)}
                 </span>
                 <span>{formatCompactCount(likesCount)} likes</span>
-                <span>{formatCompactCount(post.viewsCount || 1)} views</span>
+                <span>{formatCompactCount(post.viewsCount ?? 0)} views</span>
                 <span>{post.timeAgo}</span>
                 {hashtagsLine && (
                   <span className="text-zinc-700 font-medium truncate max-w-[160px]">
@@ -576,7 +612,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
                     {post.author.name}
                   </p>
                   <p className="text-[11px] text-zinc-500 truncate">
-                    {formatCompactCount(post.channelSubscribers ?? 1200)} subscribers
+                    {formatCompactCount(liveSubscribersCount)} subscribers
                   </p>
                 </div>
               </div>

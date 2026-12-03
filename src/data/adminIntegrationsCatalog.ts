@@ -393,6 +393,29 @@ export interface ServiceConnectionState {
   statusNote: string;
 }
 
+export interface PlatformMonetizationPolicy {
+  monetizationEnabled: boolean;
+  minSubscribers: number;
+  minWatchHours: number;
+  creatorVideoSharePct: number;
+  creatorShortsSharePct: number;
+  creatorGiftSharePct: number;
+  minWithdrawalUsd: number;
+  updatedAt: string;
+}
+
+export interface CreatorMonetizationApplication {
+  userId: string;
+  channelName: string;
+  channelHandle?: string;
+  subscribersCount: number;
+  watchHours: number;
+  status: 'pending' | 'approved' | 'rejected';
+  note?: string;
+  appliedAt: string;
+  reviewedAt?: string;
+}
+
 export interface AdminHubPayload {
   ok: boolean;
   ownerEmail: string;
@@ -406,6 +429,8 @@ export interface AdminHubPayload {
     admobEnabled: boolean;
     liveStoppedAt: string | null;
   };
+  monetizationPolicy: PlatformMonetizationPolicy;
+  monetizationApplications: CreatorMonetizationApplication[];
   metrics: {
     supabase: {
       totalUsers: number;

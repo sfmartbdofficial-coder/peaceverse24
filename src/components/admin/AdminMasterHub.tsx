@@ -31,6 +31,7 @@ import {
   AdminHubPayload,
   AdminServiceCategory,
   AdminServiceId,
+  PlatformMonetizationPolicy,
   TOTAL_ADMIN_OPTIONS_COUNT,
 } from '../../data/adminIntegrationsCatalog';
 import { PostItem, GoldenCashoutRequest, NotificationItem, UserProfile } from '../../types';
@@ -50,7 +51,7 @@ interface AdminMasterHubProps {
   userProfile?: UserProfile;
 }
 
-type LeftMenuSelection = 'all' | 'moderation' | AdminServiceId;
+type LeftMenuSelection = 'all' | 'moderation' | 'monetization' | AdminServiceId;
 
 const MiniSparkBars: React.FC<{ values: number[]; color?: string; unitPrefix?: string }> = ({
   values,
@@ -119,6 +120,16 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
   // OneSignal Push Form
   const [notifTitle, setNotifTitle] = useState('Peaceverse24 Live & New Shorts Update');
   const [actionBusyKey, setActionBusyKey] = useState<string | null>(null);
+  const [policyDraft, setPolicyDraft] = useState<PlatformMonetizationPolicy>({
+    monetizationEnabled: true,
+    minSubscribers: 500,
+    minWatchHours: 1000,
+    creatorVideoSharePct: 55,
+    creatorShortsSharePct: 45,
+    creatorGiftSharePct: 60,
+    minWithdrawalUsd: 10,
+    updatedAt: '',
+  });
 
   const showNotice = (msg: string) => {
     setToast(msg);
@@ -180,6 +191,12 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
       void fetchHubStatus(sessionToken);
     }
   }, [sessionToken, fetchHubStatus]);
+
+  useEffect(() => {
+    if (hub?.monetizationPolicy) {
+      setPolicyDraft(hub.monetizationPolicy);
+    }
+  }, [hub?.monetizationPolicy]);
 
   const handleAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -365,7 +382,7 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
   }, [filteredCatalog]);
 
   const visibleServices = useMemo(() => {
-    if (selectedMenu === 'moderation') return [];
+    if (selectedMenu === 'moderation' || selectedMenu === 'monetization') return [];
     if (selectedMenu === 'all') return filteredCatalog;
     return ADMIN_SERVICES_CATALOG.filter((s) => s.id === selectedMenu);
   }, [selectedMenu, filteredCatalog]);
@@ -1243,7 +1260,25 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
             </div>
           ))}
 
-          <div className="pt-2 border-t border-slate-800">
+          <div className="pt-2 border-t border-slate-800 space-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMenu('monetization');
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold flex items-center justify-between cursor-pointer ${
+                selectedMenu === 'monetization'
+                  ? 'bg-[#16A34A] text-white'
+                  : 'text-slate-300 hover:bg-slate-800/60'
+              }`}
+            >
+              <span>Creator Monetization &amp; %</span>
+              <span className="text-[10px] bg-black/25 px-2 py-0.5 rounded-full tabular-nums">
+                {hub?.monetizationPolicy?.creatorVideoSharePct ?? 55}%
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -1312,6 +1347,8 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
                 <h1 className="text-base sm:text-lg font-extrabold text-white truncate">
                   {selectedMenu === 'all'
                     ? `Master Hub (${ADMIN_SERVICES_CATALOG.length} Services · ${TOTAL_ADMIN_OPTIONS_COUNT} Options)`
+                    : selectedMenu === 'monetization'
+                    ? 'Creator Monetization Threshold & Revenue Split'
                     : selectedMenu === 'moderation'
                     ? 'Cashouts & Post Moderation'
                     : ADMIN_SERVICES_CATALOG.find((s) => s.id === selectedMenu)?.name}
@@ -1405,8 +1442,307 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
             </section>
           )}
 
-          {/* Cashouts & Moderation View */}
-          {selectedMenu === 'moderation' ? (
+          {/* Creator Monetization Policy & Review Panel */}
+          {selectedMenu === 'monetization' ? (
+            <section className="space-y-5 max-w-4xl">
+              <div className="p-5 rounded-2xl bg-[#121826] border border-slate-800 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-white">
+                      Creator Monetization Rules &amp; Revenue Share %
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      কতজন সাবস্ক্রাইবার হলে ক্রিয়েটর মনিটাইজেশন পাবেন এবং কত % আয় আপনি ও ক্রিয়েটর পাবেন তা নির্ধারণ করুন
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPolicyDraft((prev) => ({
+                        ...prev,
+                        monetizationEnabled: !prev.monetizationEnabled,
+                      }))
+                    }
+                    className={`h-9 px-3.5 rounded-xl text-xs font-extrabold cursor-pointer ${
+                      policyDraft.monetizationEnabled
+                        ? 'bg-[#16A34A] text-white'
+                        : 'bg-rose-600 text-white'
+                    }`}
+                  >
+                    {policyDraft.monetizationEnabled ? 'Program ON' : 'Program PAUSED'}
+                  </button>
+                </div>
+
+                {/* 3 Recommended One-Click Strategy Presets */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPolicyDraft((prev) => ({
+                        ...prev,
+                        minSubscribers: 500,
+                        minWatchHours: 1000,
+                        creatorVideoSharePct: 60,
+                        creatorShortsSharePct: 50,
+                        creatorGiftSharePct: 65,
+                      }))
+                    }
+                    className="p-3 rounded-xl bg-[#0B0F17] border border-emerald-500/40 hover:border-[#16A34A] text-left cursor-pointer"
+                  >
+                    <p className="text-xs font-extrabold text-emerald-400">
+                      Growth Mode (নতুন সাইটের জন্য সেরা)
+                    </p>
+                    <p className="text-[11px] text-slate-300 mt-0.5 tabular-nums">
+                      500 Subs · 1,000h · 60% Creator / 40% You
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPolicyDraft((prev) => ({
+                        ...prev,
+                        minSubscribers: 1000,
+                        minWatchHours: 4000,
+                        creatorVideoSharePct: 55,
+                        creatorShortsSharePct: 45,
+                        creatorGiftSharePct: 60,
+                      }))
+                    }
+                    className="p-3 rounded-xl bg-[#0B0F17] border border-slate-700 hover:border-[#16A34A] text-left cursor-pointer"
+                  >
+                    <p className="text-xs font-extrabold text-white">
+                      Standard Partner (Industry Standard)
+                    </p>
+                    <p className="text-[11px] text-slate-300 mt-0.5 tabular-nums">
+                      1,000 Subs · 4,000h · 55% Creator / 45% You
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPolicyDraft((prev) => ({
+                        ...prev,
+                        minSubscribers: 5000,
+                        minWatchHours: 4000,
+                        creatorVideoSharePct: 50,
+                        creatorShortsSharePct: 40,
+                        creatorGiftSharePct: 55,
+                      }))
+                    }
+                    className="p-3 rounded-xl bg-[#0B0F17] border border-slate-700 hover:border-[#16A34A] text-left cursor-pointer"
+                  >
+                    <p className="text-xs font-extrabold text-amber-300">
+                      Strict Scale Mode
+                    </p>
+                    <p className="text-[11px] text-slate-300 mt-0.5 tabular-nums">
+                      5,000 Subs · 4,000h · 50% Creator / 50% You
+                    </p>
+                  </button>
+                </div>
+
+                {/* Numeric Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Min Subscribers Required
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      value={policyDraft.minSubscribers}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({
+                          ...p,
+                          minSubscribers: Number(e.target.value) || 0,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#0B0F17] border border-slate-700 text-sm font-bold text-white tabular-nums focus:outline-none focus:border-[#16A34A]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Min Watch Hours Required
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100000}
+                      value={policyDraft.minWatchHours}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({
+                          ...p,
+                          minWatchHours: Number(e.target.value) || 0,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#0B0F17] border border-slate-700 text-sm font-bold text-white tabular-nums focus:outline-none focus:border-[#16A34A]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Min Withdrawal ($ USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={policyDraft.minWithdrawalUsd}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({
+                          ...p,
+                          minWithdrawalUsd: Number(e.target.value) || 10,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#0B0F17] border border-slate-700 text-sm font-bold text-white tabular-nums focus:outline-none focus:border-[#16A34A]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Long Video Ad Share (Creator %)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={85}
+                      value={policyDraft.creatorVideoSharePct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({
+                          ...p,
+                          creatorVideoSharePct: Number(e.target.value) || 55,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#0B0F17] border border-slate-700 text-sm font-bold text-emerald-400 tabular-nums focus:outline-none focus:border-[#16A34A]"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
+                      You keep (Platform): {Math.max(0, 100 - policyDraft.creatorVideoSharePct)}%
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Shorts Ad Share (Creator %)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={80}
+                      value={policyDraft.creatorShortsSharePct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({
+                          ...p,
+                          creatorShortsSharePct: Number(e.target.value) || 45,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#0B0F17] border border-slate-700 text-sm font-bold text-emerald-400 tabular-nums focus:outline-none focus:border-[#16A34A]"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
+                      You keep (Platform): {Math.max(0, 100 - policyDraft.creatorShortsSharePct)}%
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      Live Gift / Coins Share (Creator %)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={85}
+                      value={policyDraft.creatorGiftSharePct}
+                      onChange={(e) =>
+                        setPolicyDraft((p) => ({
+                          ...p,
+                          creatorGiftSharePct: Number(e.target.value) || 60,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#0B0F17] border border-slate-700 text-sm font-bold text-emerald-400 tabular-nums focus:outline-none focus:border-[#16A34A]"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
+                      You keep (Platform): {Math.max(0, 100 - policyDraft.creatorGiftSharePct)}%
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    disabled={actionBusyKey === 'update_monetization_policy'}
+                    onClick={() =>
+                      handleRunAction('update_monetization_policy', { ...policyDraft })
+                    }
+                    className="min-h-[44px] px-5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    Save Monetization Policy
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-[#121826] border border-slate-800 space-y-3">
+                <h3 className="text-sm font-extrabold text-white">
+                  Channel Monetization Applications ({hub?.monetizationApplications?.length || 0})
+                </h3>
+                {!hub?.monetizationApplications?.length ? (
+                  <p className="text-xs text-slate-400">
+                    No channels have submitted a monetization application yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {hub.monetizationApplications.map((appItem) => (
+                      <div
+                        key={appItem.userId}
+                        className="p-3.5 rounded-xl bg-[#0B0F17] border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-white truncate">
+                            {appItem.channelName}
+                            {appItem.channelHandle ? ` (@${appItem.channelHandle})` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                            {appItem.subscribersCount.toLocaleString()} Subscribers ·{' '}
+                            {appItem.watchHours.toLocaleString()} Watch Hrs · Status:{' '}
+                            <span className="font-bold text-emerald-400 uppercase">
+                              {appItem.status}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={actionBusyKey === 'review_monetization_app'}
+                            onClick={() =>
+                              handleRunAction('review_monetization_app', {
+                                userId: appItem.userId,
+                                decision: 'approved',
+                              })
+                            }
+                            className="h-9 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusyKey === 'review_monetization_app'}
+                            onClick={() =>
+                              handleRunAction('review_monetization_app', {
+                                userId: appItem.userId,
+                                decision: 'rejected',
+                              })
+                            }
+                            className="h-9 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          ) : selectedMenu === 'moderation' ? (
             <section className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               <div className="p-5 rounded-2xl bg-[#121826] border border-slate-800 space-y-3">
                 <h2 className="text-sm font-extrabold text-white">Host Withdraw / Cashout Requests</h2>

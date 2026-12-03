@@ -81,16 +81,16 @@ export const DEFAULT_PEACE_SETTINGS: PeaceSettingsPrefs = {
   blockedUsers: [],
   blockedKeywords: [],
 
-  creatorNotifyFollowersOnPost: false,
-  creatorSendPushToAllUsers: false,
-  notifyFavoriteCreator: false,
-  notifyPriyoDada: false,
+  creatorNotifyFollowersOnPost: true,
+  creatorSendPushToAllUsers: true,
+  notifyFavoriteCreator: true,
+  notifyPriyoDada: true,
   notifSound: true,
   notifVibration: true,
   fcmPushSubscribed: true,
   privacyBlurPersonalInfo: true,
   disableCopyOnSensitive: true,
-  settingsVersion: 3,
+  settingsVersion: 4,
 };
 
 const STORAGE_KEY = 'peaceverse_halal_settings';
@@ -118,6 +118,7 @@ export function loadPeaceSettings(): PeaceSettingsPrefs {
     const version = Number(parsed.settingsVersion || 0);
     const isLegacyV1 = !parsed.settingsVersion || version < 2;
     const needsV3Upgrade = version < 3;
+    const needsV4Upgrade = version < 4;
     const rawBlockedUsers = Array.isArray(parsed.blockedUsers) ? parsed.blockedUsers : [];
     const cleanBlockedUsers = isLegacyV1
       ? rawBlockedUsers.filter((u: string) => u !== 'SpamBot24' && u !== 'FakePromoBD')
@@ -138,12 +139,13 @@ export function loadPeaceSettings(): PeaceSettingsPrefs {
       nagadNumber: cleanNagad,
       blockedUsers: cleanBlockedUsers,
       blockedKeywords: cleanBlockedKeywords,
-      ...(isLegacyV1
+      ...(needsV4Upgrade
         ? {
-            creatorNotifyFollowersOnPost: false,
-            creatorSendPushToAllUsers: false,
-            notifyFavoriteCreator: false,
-            notifyPriyoDada: false,
+            creatorNotifyFollowersOnPost: true,
+            creatorSendPushToAllUsers: true,
+            notifyFavoriteCreator: true,
+            notifyPriyoDada: true,
+            settingsVersion: 4,
           }
         : {}),
       ...(needsV3Upgrade
@@ -152,7 +154,7 @@ export function loadPeaceSettings(): PeaceSettingsPrefs {
             halalContentFilter: true,
             familyBlock18Plus: true,
             privacyBlurPersonalInfo: parsed.privacyBlurPersonalInfo ?? true,
-            settingsVersion: 3,
+            settingsVersion: 4,
           }
         : {}),
     };

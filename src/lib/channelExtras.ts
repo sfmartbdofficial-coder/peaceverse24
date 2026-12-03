@@ -1,6 +1,7 @@
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { PeaceLiveRoom, PeaceLiveType } from '../types';
 import { db } from './firebase';
+import { fetchChannelSubscribersFromServer } from './publicFeed';
 
 export type BellNotificationPref = 'all' | 'personalized' | 'none';
 
@@ -152,26 +153,58 @@ export async function fetchMySubscriptionsFromFirestore(
 }
 
 export async function fetchMySubscribersFromFirestore(
-  channelId?: string
+  channelId?: string,
+  channelName?: string
 ): Promise<ChannelSubscriberEntry[]> {
-  if (!channelId) return [];
-  try {
-    const q = query(collection(db, 'follows'), where('targetId', '==', channelId), limit(80));
-    const snap = await getDocs(q);
-    const list: ChannelSubscriberEntry[] = [];
-    snap.forEach((d) => {
-      const data = d.data();
-      list.push({
-        id: String(data.followerId || d.id),
-        name: String(data.followerName || 'Peaceverse Viewer'),
-        avatar: String(data.followerAvatar || '/icon-192.png'),
-        subscribedAtMillis: Number(data.createdAtMillis || Date.now()),
+  const cleanId = (channelId || '').trim();
+  const cleanName = (channelName || '').trim();
+  if (!cleanId && !cleanName) return [];
+
+  const merged = new Map<string, ChannelSubscriberEntry>();
+
+  const [firestoreResult, serverResult] = await Promise.allSettled([
+    (async () => {
+      const queries = [];
+      if (cleanId) {
+        queries.push(getDocs(query(collection(db, 'follows'), where('targetId', '==', cleanId), limit(80))));
+      }
+      if (cleanName && cleanName !== cleanId) {
+        queries.push(getDocs(query(collection(db, 'follows'), where('targetId', '==', cleanName), limit(80))));
+      }
+      const snaps = await Promise.all(queries);
+      const list: ChannelSubscriberEntry[] = [];
+      snaps.forEach((snap) => {
+        snap.forEach((d) => {
+          const data = d.data();
+          list.push({
+            id: String(data.followerId || d.id),
+            name: String(data.followerName || 'Peaceverse Viewer'),
+            avatar: String(data.followerAvatar || '/icon-192.png'),
+            subscribedAtMillis: Number(data.createdAtMillis || Date.now()),
+          });
+        });
       });
+      return list;
+    })(),
+    fetchChannelSubscribersFromServer(cleanId || cleanName, cleanName),
+  ]);
+
+  if (firestoreResult.status === 'fulfilled') {
+    firestoreResult.value.forEach((entry) => {
+      if (entry.id && !merged.has(entry.id)) {
+        merged.set(entry.id, entry);
+      }
     });
-    return list.sort((a, b) => b.subscribedAtMillis - a.subscribedAtMillis);
-  } catch {
-    return [];
   }
+  if (serverResult.status === 'fulfilled') {
+    serverResult.value.subscribers.forEach((entry) => {
+      if (entry.id && !merged.has(entry.id)) {
+        merged.set(entry.id, entry);
+      }
+    });
+  }
+
+  return Array.from(merged.values()).sort((a, b) => b.subscribedAtMillis - a.subscribedAtMillis);
 }
 
 // =========================================================================

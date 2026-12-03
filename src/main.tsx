@@ -11,7 +11,7 @@ if ('caches' in window) {
     .then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k.startsWith('peaceverse24-') && k !== 'peaceverse24-shell-v16')
+          .filter((k) => k.startsWith('peaceverse24-') && k !== 'peaceverse24-shell-v17')
           .map((k) => caches.delete(k))
       )
     )

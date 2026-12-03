@@ -1,10 +1,63 @@
 import { getApps, getApp } from 'firebase/app';
 import { getMessaging, getToken, onMessage, isSupported } from 'firebase/messaging';
 import { doc, setDoc } from 'firebase/firestore';
-import { db, auth, playNotificationSound, sendRealtimeNotification } from './firebase';
+import {
+  db,
+  auth,
+  activeFirebaseConfig,
+  playNotificationSound,
+  sendRealtimeNotification,
+} from './firebase';
 import { NotificationItem } from '../types';
 import { loadPeaceSettings, savePeaceSettings, PeaceSettingsPrefs } from '../utils/settingsStorage';
 import { getActivePrayerPauseStatus } from './globalPrayer';
+
+// Firebase Web Push VAPID public key (safe client-side applicationServerKey)
+export const FIREBASE_VAPID_KEY: string =
+  import.meta.env.VITE_FIREBASE_VAPID_KEY ||
+  'BBmG2xz64gionwN-go-HduEJaxX8X3ojMNcIrX80sTSrJCtbUnWNQMNjuoLzqMY_l7Cy5dJhgNnIoPvhdIMbtMA';
+
+export const PUSH_PROMPTED_STORAGE_KEY = 'peaceverse_push_prompted_v1';
+const DEVICE_ID_STORAGE_KEY = 'peaceverse_device_id_v1';
+const SEEN_PUSH_IDS_KEY = 'peaceverse_seen_push_ids_v1';
+
+// Track broadcasts sent from this tab so SSE echo doesn't double-notify the sender's own tab
+const localBroadcastedIds = new Set<string>();
+
+export function markLocallyBroadcastedId(id?: string): void {
+  if (!id) return;
+  localBroadcastedIds.add(id);
+  window.setTimeout(() => localBroadcastedIds.delete(id), 30000);
+}
+
+function getOrCreateDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `pv-dev-${crypto.randomUUID()}`
+        : `pv-dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return `pv-dev-${Date.now()}`;
+  }
+}
+
+function hasSeenPushId(id: string): boolean {
+  if (!id) return false;
+  try {
+    const raw = sessionStorage.getItem(SEEN_PUSH_IDS_KEY);
+    const arr: string[] = raw ? JSON.parse(raw) : [];
+    if (arr.includes(id)) return true;
+    const next = [id, ...arr].slice(0, 40);
+    sessionStorage.setItem(SEEN_PUSH_IDS_KEY, JSON.stringify(next));
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 export function isNotificationPausedForPrayer(customPrefs?: PeaceSettingsPrefs): {
   paused: boolean;
@@ -45,88 +98,106 @@ export interface BroadcastResult {
   sentCount: number;
 }
 
-const DEFAULT_THUMBNAIL =
-  'https://images.unsplash.com/photo-1556742049-0a67c5574f73?auto=format&fit=crop&w=600&q=80';
+const DEFAULT_THUMBNAIL = '/icon-512.png';
 
 let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+
+function postFirebaseConfigToWorker(reg: ServiceWorkerRegistration | null) {
+  if (!reg) return;
+  const msg = {
+    type: 'PEACEVERSE_INIT_SW_FIREBASE',
+    config: {
+      apiKey: activeFirebaseConfig.apiKey,
+      authDomain: activeFirebaseConfig.authDomain,
+      projectId: activeFirebaseConfig.projectId,
+      storageBucket: activeFirebaseConfig.storageBucket,
+      messagingSenderId: activeFirebaseConfig.messagingSenderId,
+      appId: activeFirebaseConfig.appId,
+    },
+  };
+  try {
+    reg.active?.postMessage(msg);
+    reg.waiting?.postMessage(msg);
+    reg.installing?.postMessage(msg);
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage(msg);
+    }
+  } catch {}
+}
 
 export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
   if (!swRegistrationPromise) {
     swRegistrationPromise = navigator.serviceWorker
-      .register('/service-worker.js?v=16', { scope: '/' })
-      .then((reg) => reg)
+      .register('/service-worker.js?v=17', { scope: '/' })
+      .then((reg) => {
+        postFirebaseConfigToWorker(reg);
+        navigator.serviceWorker.ready
+          .then((readyReg) => postFirebaseConfigToWorker(readyReg))
+          .catch(() => {});
+        return reg;
+      })
       .catch((err) => {
         console.warn('Service worker registration notice:', err);
         return null;
       });
   }
-  return swRegistrationPromise;
+  const reg = await swRegistrationPromise;
+  postFirebaseConfigToWorker(reg);
+  return reg;
 }
 
-export async function enableWebPushNotifications(userId?: string): Promise<{
-  granted: boolean;
-  token: string | null;
-}> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
-    return { granted: false, token: null };
-  }
-
-  let permission = Notification.permission;
-  if (permission !== 'granted') {
-    try {
-      permission = await Notification.requestPermission();
-    } catch {
-      return { granted: false, token: null };
-    }
-  }
-
-  if (permission !== 'granted') {
-    return { granted: false, token: null };
-  }
-
+async function obtainAndPersistFcmToken(userId?: string): Promise<string | null> {
   const reg = await registerPushServiceWorker();
+  const readyReg =
+    reg ||
+    (typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+      ? await navigator.serviceWorker.ready.catch(() => null)
+      : null);
+
   let fcmToken: string | null = null;
+  const deviceId = getOrCreateDeviceId();
 
   try {
     const supported = await isSupported();
-    if (supported && getApps().length > 0 && reg) {
+    if (supported && getApps().length > 0 && readyReg) {
       const app = getApp();
       const messaging = getMessaging(app);
-      const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
-      if (vapidKey) {
-        fcmToken = await getToken(messaging, {
-          vapidKey,
-          serviceWorkerRegistration: reg,
-        });
-      } else {
-        fcmToken = `fcm-web-${auth.currentUser?.uid || userId || 'device'}-${Date.now()}`;
-      }
+      fcmToken = await getToken(messaging, {
+        vapidKey: FIREBASE_VAPID_KEY,
+        serviceWorkerRegistration: readyReg,
+      });
     }
   } catch (err) {
     console.warn('FCM token notice (falling back to SW Web Push):', err);
-    fcmToken = `sw-webpush-${userId || 'device'}-${Date.now()}`;
   }
 
-  const currentUid = auth.currentUser?.uid || userId || 'user-me';
-  if (fcmToken) {
-    try {
-      await fetch('/api/fcm/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: currentUid,
-          token: fcmToken,
-          platform: 'web',
-        }),
-      });
-    } catch {}
+  if (!fcmToken) {
+    fcmToken = `sw-webpush-${deviceId}`;
+  }
 
+  const currentUid = auth.currentUser?.uid || userId || deviceId;
+
+  try {
+    await fetch('/api/fcm/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: currentUid,
+        deviceId,
+        token: fcmToken,
+        platform: 'web',
+      }),
+    });
+  } catch {}
+
+  if (auth.currentUser?.uid) {
     try {
       await setDoc(
-        doc(db, 'users', currentUid),
+        doc(db, 'users', auth.currentUser.uid),
         {
           fcmToken,
+          fcmDeviceId: deviceId,
           pushEnabled: true,
           pushUpdatedAt: new Date().toISOString(),
         },
@@ -138,7 +209,45 @@ export async function enableWebPushNotifications(userId?: string): Promise<{
   const prefs = loadPeaceSettings();
   savePeaceSettings({ ...prefs, fcmPushSubscribed: true });
 
-  return { granted: true, token: fcmToken };
+  return fcmToken;
+}
+
+export async function syncExistingFcmToken(userId?: string): Promise<string | null> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return null;
+  if (Notification.permission !== 'granted') return null;
+  return obtainAndPersistFcmToken(userId);
+}
+
+export async function enableWebPushNotifications(userId?: string): Promise<{
+  granted: boolean;
+  permission: NotificationPermission | 'unsupported';
+  token: string | null;
+}> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return { granted: false, permission: 'unsupported', token: null };
+  }
+
+  let permission = Notification.permission;
+  if (permission === 'default') {
+    try {
+      permission = await Notification.requestPermission();
+    } catch {
+      return { granted: false, permission: Notification.permission, token: null };
+    }
+  }
+
+  if (permission === 'granted' || permission === 'denied') {
+    try {
+      localStorage.setItem(PUSH_PROMPTED_STORAGE_KEY, '1');
+    } catch {}
+  }
+
+  if (permission !== 'granted') {
+    return { granted: false, permission, token: null };
+  }
+
+  const fcmToken = await obtainAndPersistFcmToken(userId);
+  return { granted: true, permission, token: fcmToken };
 }
 
 export async function subscribeToForegroundFcm(
@@ -152,18 +261,22 @@ export async function subscribeToForegroundFcm(
       const prefs = loadPeaceSettings();
       const n = payload.notification || {};
       const data = payload.data || {};
+      const postId = data.postId || '';
+      const dedupeKey = postId ? `post-${postId}` : data.notifId || '';
+      if (dedupeKey && hasSeenPushId(dedupeKey)) return;
+
       const item: NotificationItem = {
-        id: `fcm-${Date.now()}`,
+        id: data.notifId || `fcm-${Date.now()}`,
         type: 'new_post',
         from: data.creatorId || 'creator',
         to: 'all',
         read: false,
-        avatar: data.avatar || '/assets/aistudio/IMG-20261019-WA2392_c6c5253a.jpg',
-        title: n.title || data.title || 'প্রিয় দাদা নতুন আপডেট দিয়েছেন',
-        subtitle: n.body || data.body || '১০০% হালাল পণ্যের নতুন কালেকশন দেখুন',
+        avatar: data.avatar || '/icon-192.png',
+        title: n.title || data.title || 'নতুন পোস্ট আসছে, দেখে আসুন',
+        subtitle: n.body || data.body || 'নতুন ছবি বা ভিডিও দেখতে এখনই ট্যাপ করুন',
         image: n.image || data.image,
-        link: data.link,
-        postId: data.postId,
+        link: data.link || (postId ? `/?postId=${encodeURIComponent(postId)}` : '/'),
+        postId: postId || undefined,
         timeAgo: 'Just now',
         isUnread: true,
         badgeType: 'broadcast',
@@ -177,12 +290,113 @@ export async function subscribeToForegroundFcm(
             navigator.vibrate([180, 80, 180]);
           } catch {}
         }
+        void triggerDevicePushTray({
+          title: item.title,
+          body: item.subtitle || '',
+          image: item.image,
+          icon: item.avatar,
+          link: item.link,
+          postId: item.postId,
+          sound: prefs.notifSound,
+          vibrate: prefs.notifVibration,
+        });
       }
       onReceive(item);
     });
   } catch {
     return () => {};
   }
+}
+
+export function subscribeToServerPushStream(
+  onReceive: (notif: NotificationItem) => void
+): () => void {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return () => {};
+  }
+
+  let closed = false;
+  let es: EventSource | null = null;
+  let retryTimer: number | null = null;
+
+  const connect = () => {
+    if (closed) return;
+    try {
+      es = new EventSource('/api/fcm/stream');
+      es.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data || '{}');
+          if (!payload || payload.type === 'connected') return;
+
+          const postId = String(payload.postId || '').trim();
+          const notifId = String(payload.id || '').trim();
+          if ((postId && localBroadcastedIds.has(postId)) || (notifId && localBroadcastedIds.has(notifId))) {
+            return;
+          }
+
+          const dedupeKey = postId ? `post-${postId}` : notifId;
+          if (dedupeKey && hasSeenPushId(dedupeKey)) return;
+
+          const prefs = loadPeaceSettings();
+          const item: NotificationItem = {
+            id: notifId || `push-${Date.now()}`,
+            type: 'new_post',
+            from: payload.from || 'creator',
+            to: payload.to || 'all',
+            read: false,
+            avatar: payload.avatar || '/icon-192.png',
+            title: payload.title || 'নতুন পোস্ট আসছে, দেখে আসুন',
+            subtitle: payload.body || 'নতুন ছবি বা ভিডিও দেখতে এখনই ট্যাপ করুন',
+            image: payload.image,
+            link: payload.link || (postId ? `/?postId=${encodeURIComponent(postId)}` : '/'),
+            postId: postId || undefined,
+            timeAgo: 'Just now',
+            isUnread: true,
+            badgeType: 'broadcast',
+          };
+
+          onReceive(item);
+
+          const prayerPause = isNotificationPausedForPrayer(prefs);
+          if (!prayerPause.paused) {
+            void triggerDevicePushTray({
+              title: item.title,
+              body: item.subtitle || '',
+              image: item.image,
+              icon: item.avatar,
+              link: item.link,
+              postId: item.postId,
+              sound: prefs.notifSound,
+              vibrate: prefs.notifVibration,
+            });
+          }
+        } catch {}
+      };
+
+      es.onerror = () => {
+        try {
+          es?.close();
+        } catch {}
+        es = null;
+        if (!closed && !retryTimer) {
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            connect();
+          }, 5000);
+        }
+      };
+    } catch {}
+  };
+
+  connect();
+
+  return () => {
+    closed = true;
+    if (retryTimer) window.clearTimeout(retryTimer);
+    try {
+      es?.close();
+    } catch {}
+  };
 }
 
 export async function triggerDevicePushTray(payload: {
@@ -214,32 +428,47 @@ export async function triggerDevicePushTray(payload: {
 
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
 
+  const targetUrl =
+    payload.link || (payload.postId ? `/?postId=${encodeURIComponent(payload.postId)}` : '/');
+
   try {
     const reg = await registerPushServiceWorker();
     if (reg) {
       if (reg.active) {
         reg.active.postMessage({
           type: 'PEACEVERSE_SHOW_PUSH',
-          payload,
+          payload: { ...payload, link: targetUrl },
         });
         return;
       }
       await reg.showNotification(payload.title, {
         body: payload.body,
-        icon: payload.icon || '/assets/aistudio/IMG-20261019-WA2392_c6c5253a.jpg',
-        badge: '/assets/aistudio/IMG-20261019-WA2392_c6c5253a.jpg',
+        icon: payload.icon || '/icon-192.png',
+        badge: '/icon-192.png',
         silent: payload.sound === false,
         tag: payload.postId ? `peaceverse-${payload.postId}` : `peaceverse-${Date.now()}`,
-        data: { url: payload.link || '/', postId: payload.postId || '' },
+        data: { url: targetUrl, postId: payload.postId || '' },
       });
       return;
     }
 
-    new Notification(payload.title, {
+    const n = new Notification(payload.title, {
       body: payload.body,
-      icon: payload.icon || '/assets/aistudio/IMG-20261019-WA2392_c6c5253a.jpg',
+      icon: payload.icon || '/icon-192.png',
       silent: payload.sound === false,
+      tag: payload.postId ? `peaceverse-${payload.postId}` : undefined,
     });
+    n.onclick = () => {
+      try {
+        window.focus();
+        window.dispatchEvent(
+          new CustomEvent('peaceverse:open-post', {
+            detail: { postId: payload.postId || '', url: targetUrl },
+          })
+        );
+      } catch {}
+      n.close();
+    };
   } catch {
     // Graceful no-op when browser blocks system tray
   }
@@ -250,17 +479,17 @@ function buildDefaultCopy(params: BroadcastParams): { title: string; body: strin
     return { title: params.title, body: params.body };
   }
 
-  const name = params.creatorName || 'প্রিয় দাদা';
+  const name = params.creatorName || 'PeaceVerse24';
   switch (params.contentType) {
     case 'video':
       return {
-        title: params.title || `${name} নতুন ভিডিও আপলোড করেছেন`,
-        body: params.body || '১০০% হালাল পণ্যের নতুন কালেকশন ও ভিডিও দেখুন',
+        title: params.title || 'নতুন পোস্ট আসছে, দেখে আসুন',
+        body: params.body || `${name} নতুন ভিডিও আপলোড করেছেন`,
       };
     case 'photo':
       return {
-        title: params.title || `${name} নতুন ছবি শেয়ার করেছেন`,
-        body: params.body || 'নতুন ইসলামিক ও হালাল আপডেট দেখতে ক্লিক করুন',
+        title: params.title || 'নতুন পোস্ট আসছে, দেখে আসুন',
+        body: params.body || `${name} নতুন ছবি শেয়ার করেছেন`,
       };
     case 'product':
       return {
@@ -274,8 +503,8 @@ function buildDefaultCopy(params: BroadcastParams): { title: string; body: strin
       };
     default:
       return {
-        title: params.title || `${name} নতুন পোস্ট আপলোড করেছেন`,
-        body: params.body || 'নতুন পোস্টটি দেখতে ক্লিক করুন',
+        title: params.title || 'নতুন পোস্ট আসছে, দেখে আসুন',
+        body: params.body || `${name} নতুন পোস্ট শেয়ার করেছেন`,
       };
   }
 }
@@ -285,20 +514,27 @@ export async function broadcastCreatorNotification(
 ): Promise<BroadcastResult> {
   const prefs = loadPeaceSettings();
   const { title, body } = buildDefaultCopy(params);
-  const broadcastToAll = params.broadcastToAll ?? prefs.creatorSendPushToAllUsers;
+  const broadcastToAll = params.broadcastToAll ?? prefs.creatorSendPushToAllUsers ?? true;
   const thumbnail = params.thumbnail || DEFAULT_THUMBNAIL;
+  const notifId = `notif-broadcast-${Date.now()}`;
+
+  if (params.postId) {
+    markLocallyBroadcastedId(params.postId);
+    hasSeenPushId(`post-${params.postId}`);
+  }
+  markLocallyBroadcastedId(notifId);
 
   const notifItem: NotificationItem = {
-    id: `notif-broadcast-${Date.now()}`,
+    id: notifId,
     type: 'new_post',
     from: params.creatorId,
     to: broadcastToAll ? 'all' : 'followers',
     read: false,
-    avatar: params.creatorAvatar || '/assets/aistudio/IMG-20261019-WA2392_c6c5253a.jpg',
+    avatar: params.creatorAvatar || '/icon-192.png',
     title,
     subtitle: body,
     image: thumbnail,
-    link: params.link || (params.postId ? `/?postId=${params.postId}` : '/'),
+    link: params.link || (params.postId ? `/?postId=${encodeURIComponent(params.postId)}` : '/'),
     postId: params.postId,
     timeAgo: 'Just now',
     isUnread: true,
@@ -313,6 +549,7 @@ export async function broadcastCreatorNotification(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        notifId,
         creatorId: params.creatorId,
         creatorName: params.creatorName,
         creatorAvatar: params.creatorAvatar,
@@ -342,34 +579,22 @@ export async function broadcastCreatorNotification(
   // Save into Firestore `notifications` collection (`from`, `to`, `type: 'new_post'`, `postId`, `read: false`)
   await sendRealtimeNotification(notifItem);
 
-  // Respect user receiver settings for local sound/vibration/push
-  const isPriyoDada =
-    params.creatorName.includes('প্রিয় দাদা') ||
-    params.creatorName.includes('Sharif') ||
-    params.creatorId === 'admin' ||
-    params.creatorId === 'priyo-dada';
-
   const prayerPause = isNotificationPausedForPrayer(prefs);
-  const shouldNotifyLocally =
-    prefs.notifyFavoriteCreator && (!isPriyoDada || prefs.notifyPriyoDada);
+  if (params.onLocalNotify) {
+    params.onLocalNotify(notifItem);
+  }
 
-  if (shouldNotifyLocally) {
-    if (params.onLocalNotify) {
-      params.onLocalNotify(notifItem);
-    }
-
-    if (!prayerPause.paused) {
-      await triggerDevicePushTray({
-        title,
-        body,
-        image: thumbnail,
-        icon: params.creatorAvatar,
-        link: notifItem.link,
-        postId: params.postId,
-        sound: prefs.notifSound,
-        vibrate: prefs.notifVibration,
-      });
-    }
+  if (!prayerPause.paused) {
+    await triggerDevicePushTray({
+      title,
+      body,
+      image: thumbnail,
+      icon: params.creatorAvatar,
+      link: notifItem.link,
+      postId: params.postId,
+      sound: prefs.notifSound,
+      vibrate: prefs.notifVibration,
+    });
   }
 
   return {

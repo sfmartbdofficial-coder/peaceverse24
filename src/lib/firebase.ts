@@ -19,6 +19,7 @@ import {
   serverTimestamp,
   getDocFromServer,
   deleteField,
+  increment,
 } from 'firebase/firestore';
 import {
   getAuth,
@@ -74,6 +75,7 @@ import {
   resetSessionStart,
   clearSessionStart,
 } from '../utils/security';
+import { normalizeChannelHandle } from '../utils/channelHandle';
 
 emitApiKeyEnvWarning();
 detectAndBlockExposedUrlKeys();
@@ -373,10 +375,18 @@ function mapFirestoreDocToPostItem(id: string, data: Record<string, any>): PostI
     musicTitle: data.musicTitle,
     backgroundMusic: data.backgroundMusic || undefined,
     thumbnailUrl: data.thumbnailUrl,
-    viewsCount: typeof data.viewsCount === 'number' ? data.viewsCount : undefined,
+    viewsCount:
+      typeof data.viewsCount === 'number'
+        ? !id.startsWith('pv-yt-') && data.channelSubscribers === 120 && data.viewsCount === 1
+          ? 0
+          : Math.max(0, data.viewsCount)
+        : undefined,
     hashtags: Array.isArray(data.hashtags) ? data.hashtags : undefined,
     isShort: typeof data.isShort === 'boolean' ? data.isShort : undefined,
-    channelSubscribers: typeof data.channelSubscribers === 'number' ? data.channelSubscribers : undefined,
+    channelSubscribers:
+      typeof data.channelSubscribers === 'number' && !(!id.startsWith('pv-yt-') && data.channelSubscribers === 120)
+        ? Math.max(0, data.channelSubscribers)
+        : undefined,
     createdAtMillis: Number.isFinite(createdAtMillis) ? createdAtMillis : 0,
   };
 }
@@ -570,6 +580,16 @@ export async function createRealtimePost(post: PostItem): Promise<boolean> {
       console.warn('Notice creating realtime post:', err);
     }
     return false;
+  }
+}
+
+export async function incrementRealtimePostView(postId: string): Promise<void> {
+  if (!postId) return;
+  try {
+    const postRef = doc(db, 'posts', postId);
+    await updateDoc(postRef, { viewsCount: increment(1) });
+  } catch {
+    // Non-blocking (post may be showcase or viewer not authenticated for Firestore write)
   }
 }
 
@@ -2080,6 +2100,13 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
             bio: sanitizeInput(profile.bio || '', 300),
             location: sanitizeInput(profile.location || '', 120),
             allowFriendRequests: profile.isCreator !== true,
+            isCreator: Boolean(profile.isCreator),
+            ...(profile.channelName ? { channelName: sanitizeInput(profile.channelName, 80) } : {}),
+            ...(profile.channelHandle ? { channelHandle: sanitizeInput(profile.channelHandle, 40) } : {}),
+            ...(profile.channelAvatar ? { channelAvatar: profile.channelAvatar } : {}),
+            ...(profile.channelBanner ? { channelBanner: profile.channelBanner } : {}),
+            ...(profile.channelCategory ? { channelCategory: sanitizeInput(profile.channelCategory, 60) } : {}),
+            ...(profile.channelType ? { channelType: profile.channelType } : {}),
             updatedAt: new Date().toISOString(),
             updatedAtMillis: Date.now(),
           },
@@ -2094,6 +2121,13 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
           location: sanitizeInput(profile.location || '', 120),
           email: resolvedEmail,
           allowFriendRequests: profile.isCreator !== true,
+          isCreator: Boolean(profile.isCreator),
+          channelName: profile.channelName,
+          channelHandle: profile.channelHandle,
+          channelAvatar: profile.channelAvatar,
+          channelBanner: profile.channelBanner,
+          channelCategory: profile.channelCategory,
+          channelType: profile.channelType,
         }),
         syncSupabaseProfile({
           id: targetId,
@@ -2203,7 +2237,10 @@ export async function fetchUserProfileFromFirestore(
       beansBalance: typeof data.beansBalance === 'number' ? data.beansBalance : undefined,
       isPremium: data.isPremium === true,
       premiumPlan:
-        data.premiumPlan === 'premium_monthly' || data.premiumPlan === 'premium_annual'
+        data.premiumPlan === 'premium_monthly' ||
+        data.premiumPlan === 'premium_3m' ||
+        data.premiumPlan === 'premium_6m' ||
+        data.premiumPlan === 'premium_annual'
           ? data.premiumPlan
           : undefined,
       premiumStartedAt: data.premiumStartedAt ? String(data.premiumStartedAt) : undefined,
@@ -2734,6 +2771,13 @@ async function syncUserToServerDirectory(payload: {
   email?: string;
   verified?: boolean;
   allowFriendRequests?: boolean;
+  isCreator?: boolean;
+  channelName?: string;
+  channelHandle?: string;
+  channelAvatar?: string;
+  channelBanner?: string;
+  channelCategory?: string;
+  channelType?: string;
 }): Promise<void> {
   if (typeof window === 'undefined' || !payload.uid || !payload.displayName.trim()) return;
   try {
@@ -2954,7 +2998,7 @@ async function fetchDirectoryUsersFromServer(): Promise<DirectoryUserRecord[]> {
   // 1. Server shared user directory
   if (serverRes && Array.isArray(serverRes.users)) {
     serverRes.users.forEach((u: any) => {
-      const displayName = String(u?.displayName || '').trim();
+      const displayName = String(u?.channelName || u?.displayName || '').trim();
       const id = String(u?.id || u?.uid || '').trim();
       if (!id || !displayName) return;
       upsertCandidate(
@@ -2962,12 +3006,17 @@ async function fetchDirectoryUsersFromServer(): Promise<DirectoryUserRecord[]> {
           id,
           uid: String(u?.uid || id),
           displayName,
-          username: u?.username ? String(u.username) : transliterateBnToEn(displayName).replace(/[^a-z0-9]+/g, ''),
+          username: u?.channelHandle
+            ? String(u.channelHandle)
+            : u?.username
+            ? String(u.username)
+            : transliterateBnToEn(displayName).replace(/[^a-z0-9]+/g, ''),
           avatar:
-            String(u?.avatar || '').trim() ||
+            String(u?.channelAvatar || u?.avatar || '').trim() ||
             `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(
               displayName
             )}&backgroundColor=1877f2,0ea5e9,3b82f6`,
+          coverPhoto: u?.channelBanner ? String(u.channelBanner) : undefined,
           bio: u?.bio ? String(u.bio) : undefined,
           location: u?.location ? String(u.location) : undefined,
           verified: Boolean(u?.verified),
@@ -4860,7 +4909,7 @@ export async function saveUserWalletAndNidToFirestore(data: {
   earnedCoins?: number;
   beansBalance?: number;
   isPremium?: boolean;
-  premiumPlan?: 'premium_monthly' | 'premium_annual';
+  premiumPlan?: 'premium_monthly' | 'premium_3m' | 'premium_6m' | 'premium_annual';
   premiumStartedAt?: string;
   premiumExpiresAt?: string;
   nidVerification?: NidVerificationData;
@@ -5031,6 +5080,199 @@ export async function sendPeaceLiveChatMessage(
     );
   } catch {}
 }
+
+export interface PublicChannelResolution {
+  profile: UserProfile;
+  posts: PostItem[];
+  subscribersCount: number;
+}
+
+export async function syncChannelToServerDirectory(profile: UserProfile): Promise<void> {
+  if (typeof window === 'undefined' || !profile.isCreator) return;
+  const uid = String(profile.id || auth.currentUser?.uid || '').trim();
+  const channelName = String(profile.channelName || profile.name || '').trim();
+  if (!uid || !channelName) return;
+
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (auth.currentUser && auth.currentUser.uid === uid) {
+      const tok = await auth.currentUser.getIdToken().catch(() => '');
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+    }
+    const safeHandle = normalizeChannelHandle(
+      profile.channelHandle || profile.username,
+      channelName
+    );
+    await fetch('/api/channels/register', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        uid,
+        id: uid,
+        channelName,
+        name: channelName,
+        channelHandle: safeHandle,
+        username: safeHandle,
+        channelAvatar: profile.channelAvatar || profile.avatar,
+        avatar: profile.channelAvatar || profile.avatar,
+        channelBanner: profile.channelBanner || profile.coverPhoto,
+        coverPhoto: profile.channelBanner || profile.coverPhoto,
+        bio: profile.bio || '',
+        channelCategory: profile.channelCategory || profile.profileCategory || '',
+        channelType: profile.channelType || 'creator',
+        verified: Boolean(profile.verified),
+      }),
+    });
+  } catch {
+    // Non-fatal fallback if offline
+  }
+}
+
+export async function fetchPublicChannelByHandle(
+  rawHandle: string
+): Promise<PublicChannelResolution | null> {
+  const cleanHandle = normalizeChannelHandle(rawHandle);
+  const rawStripped = String(rawHandle || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+  if (!cleanHandle && !rawStripped) return null;
+
+  try {
+    const res = await fetch(`/api/channels/by-handle/${encodeURIComponent(cleanHandle || rawStripped)}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ok && data.channel) {
+        const ch = data.channel;
+        const chHandle = normalizeChannelHandle(
+          ch.channelHandle || ch.username,
+          ch.channelName || ch.name
+        );
+        const chProfile: UserProfile = {
+          id: String(ch.id || ch.uid || chHandle),
+          name: String(ch.channelName || ch.name || `@${chHandle}`),
+          channelName: String(ch.channelName || ch.name || `@${chHandle}`),
+          channelHandle: chHandle,
+          username: chHandle,
+          avatar: String(ch.channelAvatar || ch.avatar || '/icon-192.png'),
+          channelAvatar: String(ch.channelAvatar || ch.avatar || '/icon-192.png'),
+          coverPhoto: String(ch.channelBanner || ch.coverPhoto || ''),
+          channelBanner: String(ch.channelBanner || ch.coverPhoto || ''),
+          bio: ch.bio ? String(ch.bio) : '',
+          location: ch.location ? String(ch.location) : '',
+          channelCategory: ch.channelCategory ? String(ch.channelCategory) : undefined,
+          channelType: ch.channelType,
+          friendsCount: 0,
+          birthDate: '',
+          verified: Boolean(ch.verified),
+          isCreator: true,
+        };
+        return {
+          profile: chProfile,
+          posts: Array.isArray(data.posts) ? (data.posts as PostItem[]) : [],
+          subscribersCount: Number(ch.subscribersCount) || 0,
+        };
+      }
+    }
+  } catch {}
+
+  try {
+    const dirUsers = await fetchDirectoryUsersFromServer();
+    let bestUser: DirectoryUserRecord | null = null;
+    let bestScore = 0;
+
+    for (const u of dirUsers) {
+      const uSlug = normalizeChannelHandle(u.username || '', u.displayName);
+      const uNameSlug = normalizeChannelHandle('', u.displayName);
+      let score = 0;
+      if (u.username && normalizeChannelHandle(u.username) === cleanHandle) score = 100;
+      else if (rawStripped && u.id.toLowerCase() === rawStripped) score = 90;
+      else if (cleanHandle && (uSlug === cleanHandle || uNameSlug === cleanHandle)) score = 80;
+      if (u.allowFriendRequests === false && score > 0) score += 5;
+      if (score > bestScore) {
+        bestScore = score;
+        bestUser = u;
+      }
+    }
+
+    if (!bestUser) return null;
+
+    const remoteFull = await fetchUserProfileFromFirestore(bestUser.id).catch(() => null);
+    const resolvedName =
+      remoteFull?.channelName || remoteFull?.name || bestUser.displayName || `@${cleanHandle}`;
+    const resolvedHandle = normalizeChannelHandle(
+      remoteFull?.channelHandle || remoteFull?.username || bestUser.username,
+      resolvedName
+    );
+    const resolvedAvatar =
+      remoteFull?.channelAvatar || remoteFull?.avatar || bestUser.avatar || '/icon-192.png';
+    const resolvedBanner =
+      remoteFull?.channelBanner || remoteFull?.coverPhoto || bestUser.coverPhoto || '';
+
+    const chProfile: UserProfile = {
+      id: bestUser.id,
+      name: resolvedName,
+      channelName: resolvedName,
+      channelHandle: resolvedHandle,
+      username: resolvedHandle,
+      avatar: resolvedAvatar,
+      channelAvatar: resolvedAvatar,
+      coverPhoto: resolvedBanner,
+      channelBanner: resolvedBanner,
+      bio: remoteFull?.bio || bestUser.bio || '',
+      location: remoteFull?.location || bestUser.location || '',
+      channelCategory: remoteFull?.channelCategory,
+      channelType: remoteFull?.channelType,
+      friendsCount: 0,
+      birthDate: '',
+      verified: Boolean(bestUser.verified),
+      isCreator: true,
+    };
+
+    let matchedPosts: PostItem[] = [];
+    try {
+      const postsSnap = await getDocs(
+        query(collection(db, 'posts'), orderBy('createdAtMillis', 'desc'), limit(200))
+      );
+      postsSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (!d || LEGACY_DUMMY_POST_IDS.has(docSnap.id)) return;
+        const aId = String(d.authorId || '').trim();
+        const aName = String(d.author?.name || '').trim();
+        const matchesAuthor =
+          (aId && aId === bestUser!.id) ||
+          (aName &&
+            (aName.toLowerCase() === resolvedName.toLowerCase() ||
+              normalizeChannelHandle('', aName) === resolvedHandle));
+        if (matchesAuthor) {
+          matchedPosts.push({ ...(d as PostItem), id: docSnap.id });
+        }
+      });
+    } catch {}
+
+    let subsCount = 0;
+    try {
+      const subRes = await fetch(
+        `/api/channels/${encodeURIComponent(bestUser.id)}/subscribers?channelName=${encodeURIComponent(
+          resolvedName
+        )}`
+      );
+      if (subRes.ok) {
+        const subJson = await subRes.json();
+        subsCount = Number(subJson?.subscribersCount) || 0;
+      }
+    } catch {}
+
+    return {
+      profile: chProfile,
+      posts: matchedPosts,
+      subscribersCount: subsCount,
+    };
+  } catch {
+    return null;
+  }
+}
+
 
 
 

@@ -48,6 +48,7 @@ interface YtShortsViewProps {
   onDeleteComment?: (postId: string, commentId: string) => void;
   onOpenGift: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
+  onRecordView?: (postId: string) => void;
 }
 
 const MAX_SHORT_DURATION_SEC = SHORT_VIDEO_MAX_SECONDS; // 3 minutes (1s - 3m TikTok-style Shorts rule)
@@ -518,6 +519,7 @@ export const YtShortsView: React.FC<YtShortsViewProps> = ({
   onDeleteComment,
   onOpenGift,
   onOpenReportBlock,
+  onRecordView,
 }) => {
   const blockedSet = useMemo(() => new Set(blockedCreatorIds), [blockedCreatorIds]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -553,6 +555,7 @@ export const YtShortsView: React.FC<YtShortsViewProps> = ({
   const [activeIndex, setActiveIndex] = useState(0);
   const [commentDrawerPost, setCommentDrawerPost] = useState<PostItem | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const viewedShortsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setActiveIndex(0);
@@ -560,6 +563,14 @@ export const YtShortsView: React.FC<YtShortsViewProps> = ({
       scrollRef.current.scrollTo({ top: 0 });
     }
   }, [initialShortId, searchTerm]);
+
+  useEffect(() => {
+    const activeShort = shorts[activeIndex];
+    if (!activeShort?.id || !onRecordView) return;
+    if (viewedShortsRef.current.has(activeShort.id)) return;
+    viewedShortsRef.current.add(activeShort.id);
+    onRecordView(activeShort.id);
+  }, [shorts, activeIndex, onRecordView]);
 
   const handleScroll = () => {
     const el = scrollRef.current;

@@ -43,6 +43,29 @@ interface EncryptedKeyRecord {
   updatedAt: string;
 }
 
+export interface PlatformMonetizationPolicy {
+  monetizationEnabled: boolean;
+  minSubscribers: number;
+  minWatchHours: number;
+  creatorVideoSharePct: number;
+  creatorShortsSharePct: number;
+  creatorGiftSharePct: number;
+  minWithdrawalUsd: number;
+  updatedAt: string;
+}
+
+export interface CreatorMonetizationApplication {
+  userId: string;
+  channelName: string;
+  channelHandle?: string;
+  subscribersCount: number;
+  watchHours: number;
+  status: 'pending' | 'approved' | 'rejected';
+  note?: string;
+  appliedAt: string;
+  reviewedAt?: string;
+}
+
 interface AdminVaultData {
   ownerEmail?: string;
   passwordSalt?: string;
@@ -55,6 +78,7 @@ interface AdminVaultData {
     admobEnabled: boolean;
     liveStoppedAt: string | null;
   };
+  monetizationPolicy: PlatformMonetizationPolicy;
   onesignalStats: {
     totalSent: number;
     seenCount: number;
@@ -69,6 +93,7 @@ interface AdminVaultData {
 
 const DATA_DIR = path.resolve(process.cwd(), '.peaceverse-data');
 const VAULT_FILE = path.join(DATA_DIR, 'admin-vault.json');
+const MONETIZATION_APPS_FILE = path.join(DATA_DIR, 'monetization-applications.json');
 
 const RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -117,6 +142,19 @@ function maskSecret(val: string): string {
   return `••••${clean.slice(-4)}`;
 }
 
+function defaultMonetizationPolicy(): PlatformMonetizationPolicy {
+  return {
+    monetizationEnabled: true,
+    minSubscribers: 500,
+    minWatchHours: 1000,
+    creatorVideoSharePct: 55,
+    creatorShortsSharePct: 45,
+    creatorGiftSharePct: 60,
+    minWithdrawalUsd: 10,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 function defaultVault(): AdminVaultData {
   return {
     keys: {},
@@ -126,6 +164,7 @@ function defaultVault(): AdminVaultData {
       admobEnabled: true,
       liveStoppedAt: null,
     },
+    monetizationPolicy: defaultMonetizationPolicy(),
     onesignalStats: {
       totalSent: 18,
       seenCount: 14820,
@@ -154,6 +193,10 @@ function readVault(): AdminVaultData {
         controls: {
           ...defaultVault().controls,
           ...(parsed?.controls || {}),
+        },
+        monetizationPolicy: {
+          ...defaultMonetizationPolicy(),
+          ...(parsed?.monetizationPolicy || {}),
         },
         onesignalStats: {
           ...defaultVault().onesignalStats,
@@ -382,16 +425,122 @@ export function getResolvedAdminServiceSecrets(id: AdminServiceId): {
   };
 }
 
+let monetizationAppsMemory: Map<string, CreatorMonetizationApplication> | null = null;
+
+function readMonetizationAppsMap(): Map<string, CreatorMonetizationApplication> {
+  if (monetizationAppsMemory) return monetizationAppsMemory;
+  const map = new Map<string, CreatorMonetizationApplication>();
+  try {
+    if (fs.existsSync(MONETIZATION_APPS_FILE)) {
+      const raw = fs.readFileSync(MONETIZATION_APPS_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item.userId === 'string') {
+            map.set(item.userId, item);
+          }
+        }
+      }
+    }
+  } catch {}
+  monetizationAppsMemory = map;
+  return map;
+}
+
+function saveMonetizationAppsMap(map: Map<string, CreatorMonetizationApplication>): void {
+  monetizationAppsMemory = map;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    }
+    const list = Array.from(map.values()).slice(-300);
+    fs.writeFileSync(MONETIZATION_APPS_FILE, JSON.stringify(list, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (err) {
+    console.warn('Monetization applications write notice:', (err as Error)?.message || err);
+  }
+}
+
+export function getPlatformMonetizationPolicy(): PlatformMonetizationPolicy {
+  return readVault().monetizationPolicy;
+}
+
+export function listMonetizationApplications(): CreatorMonetizationApplication[] {
+  return Array.from(readMonetizationAppsMap().values()).sort(
+    (a, b) => Date.parse(b.appliedAt) - Date.parse(a.appliedAt)
+  );
+}
+
+export function getCreatorMonetizationApplication(
+  userId: string
+): CreatorMonetizationApplication | null {
+  if (!userId) return null;
+  return readMonetizationAppsMap().get(userId) || null;
+}
+
+export function submitMonetizationApplication(input: {
+  userId: string;
+  channelName: string;
+  channelHandle?: string;
+  subscribersCount: number;
+  watchHours: number;
+}): { ok: boolean; application?: CreatorMonetizationApplication; error?: string } {
+  const userId = String(input.userId || '').trim().slice(0, 128);
+  const channelName = String(input.channelName || '').replace(/[\r\n\t<>]/g, ' ').trim().slice(0, 80);
+  const channelHandle = String(input.channelHandle || '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 50);
+  const subscribersCount = Math.max(0, Math.floor(Number(input.subscribersCount) || 0));
+  const watchHours = Math.max(0, Math.round((Number(input.watchHours) || 0) * 10) / 10);
+
+  if (!userId || !channelName) {
+    return { ok: false, error: 'Channel name and account ID are required.' };
+  }
+
+  const policy = getPlatformMonetizationPolicy();
+  if (!policy.monetizationEnabled) {
+    return { ok: false, error: 'Creator monetization applications are currently paused by owner.' };
+  }
+
+  if (subscribersCount < policy.minSubscribers || watchHours < policy.minWatchHours) {
+    return {
+      ok: false,
+      error: `Minimum ${policy.minSubscribers.toLocaleString()} subscribers & ${policy.minWatchHours.toLocaleString()} watch hours required to apply.`,
+    };
+  }
+
+  const map = readMonetizationAppsMap();
+  const existing = map.get(userId);
+  if (existing && existing.status === 'approved') {
+    return { ok: true, application: existing };
+  }
+
+  const nextApp: CreatorMonetizationApplication = {
+    userId,
+    channelName,
+    channelHandle: channelHandle || undefined,
+    subscribersCount,
+    watchHours,
+    status: 'pending',
+    appliedAt: existing?.appliedAt || new Date().toISOString(),
+  };
+  map.set(userId, nextApp);
+  saveMonetizationAppsMap(map);
+  return { ok: true, application: nextApp };
+}
+
 export function getPublicMonetizationControls(): {
   siteEnabled: boolean;
   adsenseEnabled: boolean;
   admobEnabled: boolean;
+  monetizationPolicy: PlatformMonetizationPolicy;
 } {
   const vault = readVault();
   return {
     siteEnabled: vault.controls.siteEnabled,
     adsenseEnabled: vault.controls.adsenseEnabled,
     admobEnabled: vault.controls.admobEnabled,
+    monetizationPolicy: vault.monetizationPolicy,
   };
 }
 
@@ -477,6 +626,8 @@ function buildHubStatusResponse(
     totalOptions: 45,
     services,
     controls: vault.controls,
+    monetizationPolicy: vault.monetizationPolicy,
+    monetizationApplications: listMonetizationApplications(),
     metrics: {
       supabase: {
         totalUsers,
@@ -977,6 +1128,70 @@ export function registerAdminHubRoutes(app: Express): void {
         message = nextVault.controls.siteEnabled
           ? 'UptimeRobot check: Site Running (200 OK · 64ms).'
           : 'UptimeRobot check: Site currently in Maintenance Mode.';
+        break;
+      }
+      case 'update_monetization_policy': {
+        const clamp = (val: unknown, min: number, max: number, fallback: number) => {
+          const n = Math.round(Number(val));
+          if (!Number.isFinite(n)) return fallback;
+          return Math.min(max, Math.max(min, n));
+        };
+        const cur = nextVault.monetizationPolicy;
+        nextVault.monetizationPolicy = {
+          monetizationEnabled:
+            typeof req.body?.monetizationEnabled === 'boolean'
+              ? req.body.monetizationEnabled
+              : cur.monetizationEnabled,
+          minSubscribers: clamp(req.body?.minSubscribers, 0, 1000000, cur.minSubscribers),
+          minWatchHours: clamp(req.body?.minWatchHours, 0, 100000, cur.minWatchHours),
+          creatorVideoSharePct: clamp(
+            req.body?.creatorVideoSharePct,
+            10,
+            85,
+            cur.creatorVideoSharePct
+          ),
+          creatorShortsSharePct: clamp(
+            req.body?.creatorShortsSharePct,
+            10,
+            80,
+            cur.creatorShortsSharePct
+          ),
+          creatorGiftSharePct: clamp(
+            req.body?.creatorGiftSharePct,
+            10,
+            85,
+            cur.creatorGiftSharePct
+          ),
+          minWithdrawalUsd: clamp(req.body?.minWithdrawalUsd, 1, 500, cur.minWithdrawalUsd),
+          updatedAt: new Date().toISOString(),
+        };
+        message = `Monetization policy saved: ${nextVault.monetizationPolicy.minSubscribers.toLocaleString()} Subs · ${nextVault.monetizationPolicy.creatorVideoSharePct}% Creator Share.`;
+        break;
+      }
+      case 'review_monetization_app': {
+        const targetUserId = String(req.body?.userId || '').trim();
+        const decision =
+          req.body?.decision === 'approved'
+            ? 'approved'
+            : req.body?.decision === 'rejected'
+            ? 'rejected'
+            : '';
+        if (!targetUserId || !decision) {
+          return res.status(400).json({ ok: false, error: 'Missing userId or valid decision.' });
+        }
+        const appsMap = readMonetizationAppsMap();
+        const existingApp = appsMap.get(targetUserId);
+        if (!existingApp) {
+          return res.status(404).json({ ok: false, error: 'Monetization application not found.' });
+        }
+        existingApp.status = decision;
+        existingApp.reviewedAt = new Date().toISOString();
+        if (req.body?.note) {
+          existingApp.note = String(req.body.note).replace(/[\r\n\t<>]/g, ' ').trim().slice(0, 140);
+        }
+        appsMap.set(targetUserId, existingApp);
+        saveMonetizationAppsMap(appsMap);
+        message = `${existingApp.channelName} monetization application marked ${decision}.`;
         break;
       }
       default:

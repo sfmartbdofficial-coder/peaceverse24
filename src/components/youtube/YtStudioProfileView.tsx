@@ -371,7 +371,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     };
   }, [activeTab, stopStudioMusicPreview]);
 
-  const totalViews = myPosts.reduce((sum, p) => sum + (p.viewsCount || 1), 0);
+  const totalViews = myPosts.reduce((sum, p) => sum + Math.max(0, p.viewsCount || 0), 0);
 
   React.useEffect(() => {
     setActiveTab(initialTab);
@@ -395,7 +395,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     let active = true;
     setSubsLoading(true);
     Promise.all([
-      fetchMySubscribersFromFirestore(userProfile.id),
+      fetchMySubscribersFromFirestore(userProfile.id, userProfile.channelName || userProfile.name),
       fetchMySubscriptionsFromFirestore(userProfile.id),
     ])
       .then(([subs, subsc]) => {
@@ -734,8 +734,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         isShort: finalIsShort,
         category: STUDIO_CATEGORY_MAP[studioCategory] || 'Community',
         hashtags: tags,
-        viewsCount: 1,
-        channelSubscribers: 120,
+        viewsCount: 0,
         reactions: { total: 0, likeCount: 0, loveCount: 0, subhanallahCount: 0, mashaallahCount: 0 },
         comments: [],
         sharesCount: 0,
@@ -775,10 +774,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const activeStudioThumbPreview = studioThumbPreview || studioStockThumbUrl;
   const totalChannelLikes = myPosts.reduce((sum, p) => sum + (p.reactions?.total || 0), 0);
   const totalChannelComments = myPosts.reduce((sum, p) => sum + (p.comments?.length || 0), 0);
-  const subscribersCount = Math.max(
-    mySubscribers.length,
-    myPosts[0]?.channelSubscribers || 0
-  );
+  const subscribersCount = mySubscribers.length;
 
   const channelVideosList = React.useMemo(() => {
     const list = myPosts.filter((p) => !(p.isShort || p.videoKind === 'reel'));
@@ -1022,7 +1018,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                 {post.contentBangla}
               </p>
               <p className="text-[11px] text-zinc-500 mt-1">
-                {(post.viewsCount || 1).toLocaleString()} views · {post.reactions.total} likes
+                {Math.max(0, post.viewsCount ?? 0).toLocaleString()} views · {post.reactions.total} likes
               </p>
             </div>
           </button>
@@ -3214,7 +3210,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                         {post.contentBangla}
                       </p>
                       <p className="text-[11px] text-zinc-500 mt-1">
-                        {(post.viewsCount || 1).toLocaleString()} views · {post.reactions.total} likes
+                        {Math.max(0, post.viewsCount ?? 0).toLocaleString()} views · {post.reactions.total} likes
                       </p>
                     </div>
                   </button>

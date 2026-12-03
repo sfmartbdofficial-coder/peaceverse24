@@ -147,7 +147,7 @@ export function mapSupabasePostToPostItem(row: any): PostItem {
         : undefined,
     isLive: row.is_live ?? row.isLive ?? false,
     category: row.category || 'Community',
-    viewsCount: Number(row.views_count || row.viewsCount || 1),
+    viewsCount: Math.max(0, Number(row.views_count ?? row.viewsCount ?? 0)),
     hashtags: Array.isArray(row.hashtags) ? row.hashtags.map(String) : undefined,
     reactions: row.reactions || {
       total: Number(row.likes_count || row.likesCount || 0),
