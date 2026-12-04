@@ -1,9 +1,10 @@
 import React from 'react';
-import { Home, Film, Plus, Radio, User } from 'lucide-react';
+import { Home, Film, Plus, Radio, BookOpen, User } from 'lucide-react';
 import { isDefaultGeneratedAvatar } from '../../lib/firebase';
 
 interface YtBottomNavProps {
   activeTab: 'home' | 'shorts' | 'live' | 'profile';
+  isLearnQuranActive?: boolean;
   liveRoomsCount?: number;
   hasChannel?: boolean;
   isAuthenticated?: boolean;
@@ -14,6 +15,7 @@ interface YtBottomNavProps {
   onSelectShorts: () => void;
   onOpenCreate: () => void;
   onSelectLive: () => void;
+  onSelectLearnQuran?: () => void;
   onSelectProfile: () => void;
 }
 
@@ -47,6 +49,7 @@ function getMailInitial(name?: string, email?: string): string {
  */
 export const YtBottomNav: React.FC<YtBottomNavProps> = ({
   activeTab,
+  isLearnQuranActive = false,
   liveRoomsCount = 0,
   hasChannel = false,
   isAuthenticated = false,
@@ -57,6 +60,7 @@ export const YtBottomNav: React.FC<YtBottomNavProps> = ({
   onSelectShorts,
   onOpenCreate,
   onSelectLive,
+  onSelectLearnQuran,
   onSelectProfile,
 }) => {
   const hasRealAvatar = Boolean(userAvatar && !isDefaultGeneratedAvatar(userAvatar));
@@ -68,17 +72,24 @@ export const YtBottomNav: React.FC<YtBottomNavProps> = ({
       aria-label="Primary Navigation"
       className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="max-w-xl mx-auto h-16 px-1.5 sm:px-3 grid grid-cols-5 items-center">
+      <div className="max-w-2xl mx-auto h-16 px-1 sm:px-3 grid grid-cols-6 items-center">
         {/* 1. Home */}
         <button
           type="button"
           onClick={onSelectHome}
           className={`flex flex-col items-center justify-center gap-0.5 h-12 cursor-pointer transition-colors ${
-            activeTab === 'home' ? 'text-[#DC2626]' : 'text-zinc-600 hover:text-zinc-950'
+            activeTab === 'home' && !isLearnQuranActive
+              ? 'text-[#DC2626]'
+              : 'text-zinc-600 hover:text-zinc-950'
           }`}
         >
-          <Home className="w-5 h-5 sm:w-6 sm:h-6" strokeWidth={activeTab === 'home' ? 2.4 : 2} />
-          <span className="text-[10px] sm:text-[11px] font-bold leading-none">Home</span>
+          <Home
+            className="w-5 h-5 sm:w-5.5 sm:h-5.5"
+            strokeWidth={activeTab === 'home' && !isLearnQuranActive ? 2.4 : 2}
+          />
+          <span className="text-[9px] sm:text-[10px] font-bold leading-none whitespace-nowrap">
+            Home
+          </span>
         </button>
 
         {/* 2. Shorts */}
@@ -111,27 +122,56 @@ export const YtBottomNav: React.FC<YtBottomNavProps> = ({
           type="button"
           onClick={onSelectLive}
           className={`relative flex flex-col items-center justify-center gap-0.5 h-12 cursor-pointer transition-colors ${
-            activeTab === 'live' ? 'text-[#16A34A]' : 'text-zinc-600 hover:text-zinc-950'
+            activeTab === 'live' && !isLearnQuranActive
+              ? 'text-[#16A34A]'
+              : 'text-zinc-600 hover:text-zinc-950'
           }`}
         >
           <div className="relative">
-            <Radio className="w-5 h-5 sm:w-6 sm:h-6" strokeWidth={activeTab === 'live' ? 2.4 : 2} />
+            <Radio
+              className="w-5 h-5 sm:w-5.5 sm:h-5.5"
+              strokeWidth={activeTab === 'live' && !isLearnQuranActive ? 2.4 : 2}
+            />
             {liveRoomsCount > 0 && (
               <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#DC2626] text-white text-[9px] font-extrabold flex items-center justify-center">
                 {liveRoomsCount}
               </span>
             )}
           </div>
-          <span className="text-[10px] sm:text-[11px] font-bold leading-none">Live</span>
+          <span className="text-[9px] sm:text-[10px] font-bold leading-none whitespace-nowrap">
+            Live
+          </span>
         </button>
 
-        {/* 5. You (Main ID Logo) OR My Channel (after channel creation) */}
+        {/* 5. Learn Quran */}
+        {onSelectLearnQuran && (
+          <button
+            type="button"
+            onClick={onSelectLearnQuran}
+            aria-label="Learn Quran"
+            className={`flex flex-col items-center justify-center gap-0.5 h-12 cursor-pointer transition-colors ${
+              isLearnQuranActive ? 'text-[#0E5A3D]' : 'text-zinc-600 hover:text-[#0E5A3D]'
+            }`}
+          >
+            <BookOpen
+              className="w-5 h-5 sm:w-5.5 sm:h-5.5"
+              strokeWidth={isLearnQuranActive ? 2.5 : 2}
+            />
+            <span className="text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap">
+              Learn Quran
+            </span>
+          </button>
+        )}
+
+        {/* 6. You (Main ID Logo) OR My Channel (after channel creation) */}
         <button
           type="button"
           onClick={onSelectProfile}
           aria-label={labelText}
           className={`flex flex-col items-center justify-center gap-0.5 h-12 cursor-pointer transition-colors ${
-            activeTab === 'profile' ? 'text-[#16A34A]' : 'text-zinc-600 hover:text-zinc-950'
+            activeTab === 'profile' && !isLearnQuranActive
+              ? 'text-[#16A34A]'
+              : 'text-zinc-600 hover:text-zinc-950'
           }`}
         >
           {hasRealAvatar ? (

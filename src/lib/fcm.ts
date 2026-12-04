@@ -283,7 +283,7 @@ export async function subscribeToForegroundFcm(
       };
 
       const prayerPause = isNotificationPausedForPrayer(prefs);
-      if (!prayerPause.paused) {
+      if (prefs.notificationsEnabled !== false && !prayerPause.paused) {
         if (prefs.notifSound) playNotificationSound();
         if (prefs.notifVibration && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
           try {
@@ -358,7 +358,7 @@ export function subscribeToServerPushStream(
           onReceive(item);
 
           const prayerPause = isNotificationPausedForPrayer(prefs);
-          if (!prayerPause.paused) {
+          if (prefs.notificationsEnabled !== false && !prayerPause.paused) {
             void triggerDevicePushTray({
               title: item.title,
               body: item.subtitle || '',
@@ -411,8 +411,11 @@ export async function triggerDevicePushTray(payload: {
 }) {
   if (typeof window === 'undefined') return;
 
-  // Respect Prayer Time Pause / Quiet Mode during Salah
+  // Respect master Notifications ON/OFF toggle & Prayer Time Pause / Quiet Mode during Salah
   const prefs = loadPeaceSettings();
+  if (prefs.notificationsEnabled === false) {
+    return;
+  }
   if (isNotificationPausedForPrayer(prefs).paused) {
     return;
   }
@@ -449,6 +452,10 @@ export async function triggerDevicePushTray(payload: {
         tag: payload.postId ? `peaceverse-${payload.postId}` : `peaceverse-${Date.now()}`,
         data: { url: targetUrl, postId: payload.postId || '' },
       });
+      return;
+    }
+
+    if (/Android/i.test(navigator.userAgent || '')) {
       return;
     }
 

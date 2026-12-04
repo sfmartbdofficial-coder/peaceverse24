@@ -87,10 +87,11 @@ export const YtStockLibraryPanel: React.FC<YtStockLibraryPanelProps> = ({
   const [activeQuery, setActiveQuery] = useState('islamic background');
   const [photoResults, setPhotoResults] = useState<StockLibraryImage[]>([]);
   const [videoResults, setVideoResults] = useState<StockLibraryVideo[]>([]);
-  const [providerLabel, setProviderLabel] = useState<string>('Pexels');
+  const [providerLabel, setProviderLabel] = useState<string>('Pixabay');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playingVideoId, setPlayingVideoId] = useState<number | null>(null);
+  const [brokenVideoThumbIds, setBrokenVideoThumbIds] = useState<Record<number, boolean>>({});
 
   const searchSeqRef = useRef(0);
   const activeQueryRef = useRef(activeQuery);
@@ -115,7 +116,7 @@ export const YtStockLibraryPanel: React.FC<YtStockLibraryPanelProps> = ({
         if (!res.ok || !data?.ok) {
           if (data?.code === 'PEXELS_NOT_CONFIGURED' || data?.code === 'PIXABAY_NOT_CONFIGURED') {
             setErrorMsg(
-              'PEXELS_API_KEY env variable সেট করা নেই। pexels.com/api থেকে ফ্রি API Key নিয়ে Server Environment Variables-এ PEXELS_API_KEY যোগ করুন।'
+              'PIXABAY_API_KEY পাওয়া যায়নি। Environment Variables-এ PIXABAY_API_KEY অথবা Admin Hub-এ Pixabay API Key সেট করুন।'
             );
           } else {
             setErrorMsg(data?.error || 'Could not load Stock Library media.');
@@ -300,8 +301,8 @@ export const YtStockLibraryPanel: React.FC<YtStockLibraryPanelProps> = ({
               <Loader2 className="w-7 h-7 animate-spin" />
               <p className="text-xs font-semibold">
                 {mediaTab === 'videos'
-                  ? 'Loading free background videos from Pexels...'
-                  : 'Loading Stock Library photos...'}
+                  ? `Loading free background videos from ${providerLabel}...`
+                  : `Loading free photos from ${providerLabel}...`}
               </p>
             </div>
           ) : errorMsg ? (
@@ -338,9 +339,10 @@ export const YtStockLibraryPanel: React.FC<YtStockLibraryPanelProps> = ({
                           <>
                             <video
                               src={vid.previewVideoUrl || vid.videoUrl}
-                              poster={vid.thumbnailUrl}
+                              poster={vid.thumbnailUrl || undefined}
                               controls
                               autoPlay
+                              muted
                               loop
                               playsInline
                               className="w-full h-full object-cover"
@@ -356,13 +358,26 @@ export const YtStockLibraryPanel: React.FC<YtStockLibraryPanelProps> = ({
                           </>
                         ) : (
                           <>
-                            <img
-                              src={vid.thumbnailUrl}
-                              alt={vid.tags || 'Background video'}
-                              referrerPolicy="no-referrer"
-                              loading="lazy"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
+                            {vid.thumbnailUrl && !brokenVideoThumbIds[vid.id] ? (
+                              <img
+                                src={vid.thumbnailUrl}
+                                alt={vid.tags || 'Background video'}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                onError={() =>
+                                  setBrokenVideoThumbIds((prev) => ({ ...prev, [vid.id]: true }))
+                                }
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <video
+                                src={`${vid.previewVideoUrl || vid.videoUrl}#t=0.5`}
+                                muted
+                                preload="metadata"
+                                playsInline
+                                className="w-full h-full object-cover"
+                              />
+                            )}
                             <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
                             <button
                               type="button"

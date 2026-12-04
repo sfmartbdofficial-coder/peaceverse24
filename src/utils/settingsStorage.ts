@@ -43,6 +43,7 @@ export interface PeaceSettingsPrefs {
   notifSound: boolean;
   notifVibration: boolean;
   fcmPushSubscribed: boolean;
+  notificationsEnabled?: boolean;
   privacyBlurPersonalInfo?: boolean;
   disableCopyOnSensitive?: boolean;
   settingsVersion?: number;
@@ -88,6 +89,7 @@ export const DEFAULT_PEACE_SETTINGS: PeaceSettingsPrefs = {
   notifSound: true,
   notifVibration: true,
   fcmPushSubscribed: true,
+  notificationsEnabled: true,
   privacyBlurPersonalInfo: true,
   disableCopyOnSensitive: true,
   settingsVersion: 4,
@@ -166,7 +168,7 @@ export function loadPeaceSettings(): PeaceSettingsPrefs {
 export function savePeaceSettings(next: PeaceSettingsPrefs): PeaceSettingsPrefs {
   const normalized: PeaceSettingsPrefs = {
     ...next,
-    settingsVersion: 3,
+    settingsVersion: 4,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));

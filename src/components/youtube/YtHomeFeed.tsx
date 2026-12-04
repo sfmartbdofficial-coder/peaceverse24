@@ -12,6 +12,8 @@ import {
   X,
   TrendingUp,
   MoreVertical,
+  BookOpen,
+  Sparkles,
 } from 'lucide-react';
 import { BoostCampaignRecord, PeaceLiveRoom, PostItem, SearchedUserProfile } from '../../types';
 import { YtVideoCard } from './YtVideoCard';
@@ -506,7 +508,40 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         </section>
       )}
 
-      {/* 7-Card Horizontal Feature Shelf (Top of Home Feed, above Shorts) */}
+      {/* Big Home Page Top Banner: AI Quran Teacher - Learn with AI */}
+      {!isSearchActive && (
+        <section className="px-3 sm:px-5 pt-4">
+          <div className="rounded-2xl bg-gradient-to-r from-[#0E5A3D] via-[#0B4D34] to-[#083B27] border-2 border-[#D4AF37] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#D4AF37] text-[#0E5A3D] flex items-center justify-center shrink-0 shadow">
+                <BookOpen className="w-7 h-7" />
+              </div>
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-black text-[#D4AF37] uppercase tracking-wide">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Peaceverse24 Academy · No Ads</span>
+                </div>
+                <h2 className="text-base sm:text-xl font-black text-white leading-tight mt-0.5">
+                  AI Quran Teacher - Learn with AI
+                </h2>
+                <p className="text-xs text-emerald-100 mt-0.5 truncate">
+                  Qaida · Ampara · 114 Surahs · মাখরাজ, মাদ্দ ও সার্টিফিকেট
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenHubPage?.('quran_teacher')}
+              className="min-h-[44px] px-5 rounded-xl bg-[#D4AF37] hover:brightness-105 text-zinc-950 text-xs sm:text-sm font-black whitespace-nowrap shrink-0 cursor-pointer transition-transform active:scale-95 shadow"
+            >
+              Start Learning
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* 8-Card Horizontal Feature Shelf (Top of Home Feed, above Shorts) */}
       {!isSearchActive && (
         <section className="px-3 sm:px-5 pt-4 pb-2 border-b border-zinc-200/80">
           <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-2">
@@ -546,6 +581,42 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
                             <circle cx={pt.x} cy={pt.y} r="3.2" fill="#34D399" stroke="#FEF3C7" strokeWidth="0.8" />
                           </g>
                         ))}
+                      </svg>
+                    </div>
+                  ) : card.customVisual === 'quran_teacher_card' ? (
+                    <div className="w-full h-full bg-gradient-to-br from-[#0E5A3D] via-[#13724D] to-[#083A26] flex items-center justify-center p-3">
+                      <svg viewBox="0 0 220 150" className="w-full h-full" aria-hidden="true">
+                        {/* Islamic Arch Frame */}
+                        <path
+                          d="M40,140 L40,68 Q40,20 110,12 Q180,20 180,68 L180,140 Z"
+                          fill="#0A452E"
+                          stroke="#D4AF37"
+                          strokeWidth="2.2"
+                        />
+                        {/* Open Quran Pages */}
+                        <path
+                          d="M52,76 Q82,66 110,80 Q138,66 168,76 L168,124 Q138,114 110,126 Q82,114 52,124 Z"
+                          fill="#FFFFFF"
+                          stroke="#D4AF37"
+                          strokeWidth="2"
+                        />
+                        <line x1="110" y1="80" x2="110" y2="126" stroke="#D4AF37" strokeWidth="1.8" />
+                        {/* Quran Script Lines */}
+                        <g stroke="#0E5A3D" strokeOpacity="0.55" strokeWidth="2.2" strokeLinecap="round">
+                          <line x1="64" y1="90" x2="98" y2="88" />
+                          <line x1="64" y1="100" x2="98" y2="98" />
+                          <line x1="64" y1="110" x2="95" y2="108" />
+                          <line x1="122" y1="88" x2="156" y2="90" />
+                          <line x1="122" y1="98" x2="156" y2="100" />
+                          <line x1="125" y1="108" x2="156" y2="110" />
+                        </g>
+                        {/* Golden AI Sparkles + Mic Halo */}
+                        <circle cx="110" cy="44" r="14" fill="#D4AF37" fillOpacity="0.22" stroke="#D4AF37" strokeWidth="1.5" />
+                        <text x="110" y="49" textAnchor="middle" fontSize="14" fill="#D4AF37" fontWeight="900">
+                          AI
+                        </text>
+                        <circle cx="62" cy="36" r="2.6" fill="#FDE68A" />
+                        <circle cx="158" cy="34" r="2.6" fill="#FDE68A" />
                       </svg>
                     </div>
                   ) : (

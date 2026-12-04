@@ -10,9 +10,11 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { registerAdminHubRoutes } from './server/adminHub';
+import { getResolvedAdminServiceSecrets, registerAdminHubRoutes } from './server/adminHub';
 import { registerPaymentAndAdsRoutes } from './server/paymentsAndAds';
 import { registerCommunityHubRoutes } from './server/communityHubs';
+import { registerQuranTeacherRoutes } from './server/quranTeacher';
+import { registerOneSignalPushService } from './server/oneSignalPush';
 import { resolveCountryCurrencyProfile } from './src/data/paymentCatalog';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2386,14 +2388,27 @@ app.get('/api/posts', (req, res) => {
   return res.json({ posts });
 });
 
+let oneSignalPushController: ReturnType<typeof registerOneSignalPushService> | null = null;
+
 app.post('/api/posts', (req, res) => {
   try {
     const clean = normalizeServerPost(req.body);
     if (!clean) {
       return res.status(400).json({ ok: false, error: 'Invalid or non-public post payload.' });
     }
+    const isBrandNew = !serverPublicPostsMap.has(clean.id);
     serverPublicPostsMap.set(clean.id, clean);
     persistPublicPostsToDisk();
+
+    if (isBrandNew && clean.mediaType === 'video') {
+      void oneSignalPushController?.dispatchNewVideoNotification({
+        postId: clean.id,
+        title: clean.contentBangla || clean.description || 'New Islamic Video',
+        creatorName: clean.author?.name || 'Peaceverse24',
+        thumbnailUrl: clean.thumbnailUrl || clean.mediaUrl,
+      });
+    }
+
     return res.json({ ok: true, post: clean });
   } catch (err: any) {
     console.error('Public post publish error:', err);
@@ -3187,21 +3202,126 @@ function extractPexelsVideoTitle(urlStr: string, fallbackQuery: string): string 
 
 async function handleStockMediaSearch(req: express.Request, res: express.Response) {
   try {
-    const pexelsKey =
-      process.env.PEXELS_API_KEY?.trim() ||
-      process.env.VITE_PEXELS_API_KEY?.trim() ||
-      '';
+    const adminPixabayKey = getResolvedAdminServiceSecrets('pixabay').primary;
     const pixabayKey =
       process.env.PIXABAY_API_KEY?.trim() ||
       process.env.VITE_PIXABAY_API_KEY?.trim() ||
+      adminPixabayKey ||
+      '';
+    const pexelsKey =
+      process.env.PEXELS_API_KEY?.trim() ||
+      process.env.VITE_PEXELS_API_KEY?.trim() ||
       '';
 
     const mediaType = req.query.type === 'videos' || req.query.type === 'video' ? 'videos' : 'photos';
     const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
     const query = sanitizeServerText(rawQuery, 100) || 'islamic background';
 
+    const hasPixabay = Boolean(pixabayKey && !pixabayKey.includes('YOUR_'));
+    const hasPexels = Boolean(pexelsKey && !pexelsKey.includes('YOUR_'));
+
+    const mapPixabayVideos = (rawHits: any[], qLabel: string) =>
+      rawHits
+        .slice(0, 20)
+        .map((item: any) => {
+          const vMap = item?.videos || {};
+          const hdUrl = sanitizeHttpsMediaUrl(
+            vMap.medium?.url || vMap.large?.url || vMap.small?.url || vMap.tiny?.url
+          );
+          const previewUrl =
+            sanitizeHttpsMediaUrl(
+              vMap.small?.url || vMap.tiny?.url || vMap.medium?.url || vMap.large?.url
+            ) || hdUrl;
+          const vimeoPic =
+            typeof item?.picture_id === 'string' || typeof item?.picture_id === 'number'
+              ? `https://i.vimeocdn.com/video/${String(item.picture_id)}_640x360.jpg`
+              : '';
+          const thumb =
+            sanitizeHttpsMediaUrl(
+              vMap.medium?.thumbnail ||
+                vMap.small?.thumbnail ||
+                vMap.large?.thumbnail ||
+                vMap.tiny?.thumbnail ||
+                vimeoPic
+            ) || '';
+          if (!hdUrl) return null;
+          const { duration, durationSeconds } = formatStockDuration(item.duration);
+          return {
+            id: Number(item.id) || Date.now(),
+            mediaType: 'video' as const,
+            tags: sanitizeServerText(item.tags || qLabel, 120) || qLabel,
+            thumbnailUrl: thumb,
+            previewVideoUrl: previewUrl,
+            videoUrl: hdUrl,
+            duration,
+            durationSeconds,
+            user: sanitizeServerText(item.user || 'Pixabay Creator', 80) || 'Pixabay Creator',
+            width: Number(vMap.medium?.width || vMap.small?.width || vMap.tiny?.width) || 1280,
+            height: Number(vMap.medium?.height || vMap.small?.height || vMap.tiny?.height) || 720,
+            source: 'Pixabay' as const,
+          };
+        })
+        .filter(Boolean);
+
+    const mapPixabayPhotos = (rawHits: any[], qLabel: string) =>
+      rawHits
+        .slice(0, 20)
+        .map((item: any) => ({
+          id: Number(item.id) || Date.now(),
+          tags: sanitizeServerText(typeof item.tags === 'string' ? item.tags : qLabel, 120),
+          previewURL: sanitizeHttpsMediaUrl(item.previewURL || item.webformatURL),
+          webformatURL: sanitizeHttpsMediaUrl(item.webformatURL || item.previewURL),
+          largeImageURL: sanitizeHttpsMediaUrl(item.largeImageURL || item.webformatURL),
+          user: sanitizeServerText(item.user || 'Pixabay Creator', 80) || 'Pixabay Creator',
+          imageWidth: Number(item.imageWidth) || 1280,
+          imageHeight: Number(item.imageHeight) || 720,
+          source: 'Pixabay' as const,
+        }))
+        .filter((p: any) => Boolean(p.webformatURL || p.largeImageURL));
+
     if (mediaType === 'videos') {
-      if (pexelsKey && !pexelsKey.includes('YOUR_')) {
+      if (hasPixabay) {
+        const fetchPixabayVideos = async (term: string) => {
+          const upstreamUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(term)}&per_page=20&safesearch=true`;
+          return fetch(upstreamUrl, { headers: { Accept: 'application/json' } });
+        };
+
+        const upstreamRes = await fetchPixabayVideos(query);
+        if (!upstreamRes.ok) {
+          const errText = await upstreamRes.text().catch(() => '');
+          return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
+            ok: false,
+            error: errText || `Pixabay Videos API error (${upstreamRes.status})`,
+          });
+        }
+        let data: any = await upstreamRes.json().catch(() => null);
+        let rawHits: any[] = Array.isArray(data?.hits) ? data.hits : [];
+
+        // If multi-word query (e.g. "islamic background") has 0 exact hits, broaden to the primary keyword cleanly
+        if (rawHits.length === 0 && query.includes(' ')) {
+          const broaderTerm = query.toLowerCase() === 'islamic background' ? 'mosque' : query.split(' ')[0];
+          const retryRes = await fetchPixabayVideos(broaderTerm).catch(() => null);
+          if (retryRes && retryRes.ok) {
+            const retryData: any = await retryRes.json().catch(() => null);
+            if (Array.isArray(retryData?.hits) && retryData.hits.length > 0) {
+              data = retryData;
+              rawHits = retryData.hits;
+            }
+          }
+        }
+
+        const videos = mapPixabayVideos(rawHits, query);
+        return res.json({
+          ok: true,
+          mediaType: 'videos',
+          provider: 'Pixabay',
+          query,
+          totalHits: Number(data?.totalHits) || videos.length,
+          videos,
+        });
+      }
+
+      if (hasPexels) {
         const upstreamUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&per_page=20`;
         const upstreamRes = await fetch(upstreamUrl, {
           headers: {
@@ -3265,64 +3385,55 @@ async function handleStockMediaSearch(req: express.Request, res: express.Respons
         });
       }
 
-      if (pixabayKey && !pixabayKey.includes('YOUR_')) {
-        const upstreamUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(query)}&per_page=20&safesearch=true`;
-        const upstreamRes = await fetch(upstreamUrl, { headers: { Accept: 'application/json' } });
-        if (!upstreamRes.ok) {
-          const errText = await upstreamRes.text().catch(() => '');
-          return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
-            ok: false,
-            error: errText || `Pixabay Videos API error (${upstreamRes.status})`,
-          });
-        }
-        const data: any = await upstreamRes.json().catch(() => null);
-        const videos = (Array.isArray(data?.hits) ? data.hits : [])
-          .slice(0, 20)
-          .map((item: any) => {
-            const vMap = item?.videos || {};
-            const hdUrl = sanitizeHttpsMediaUrl(vMap.medium?.url || vMap.large?.url || vMap.small?.url);
-            const previewUrl = sanitizeHttpsMediaUrl(vMap.small?.url || vMap.tiny?.url || vMap.medium?.url) || hdUrl;
-            const thumb = sanitizeHttpsMediaUrl(
-              item.userImageURL ? item.videos?.medium?.thumbnail || item.videos?.small?.thumbnail : item.videos?.medium?.thumbnail
-            ) || sanitizeHttpsMediaUrl(vMap.small?.thumbnail || vMap.tiny?.thumbnail);
-            if (!hdUrl) return null;
-            const { duration, durationSeconds } = formatStockDuration(item.duration);
-            return {
-              id: Number(item.id) || Date.now(),
-              mediaType: 'video' as const,
-              tags: sanitizeServerText(item.tags || query, 120) || query,
-              thumbnailUrl: thumb,
-              previewVideoUrl: previewUrl,
-              videoUrl: hdUrl,
-              duration,
-              durationSeconds,
-              user: sanitizeServerText(item.user || 'Pixabay Creator', 80) || 'Pixabay Creator',
-              width: Number(vMap.medium?.width || vMap.small?.width) || 1280,
-              height: Number(vMap.medium?.height || vMap.small?.height) || 720,
-              source: 'Pixabay' as const,
-            };
-          })
-          .filter(Boolean);
-
-        return res.json({
-          ok: true,
-          mediaType: 'videos',
-          provider: 'Pixabay',
-          query,
-          totalHits: Number(data?.totalHits) || videos.length,
-          videos,
-        });
-      }
-
       return res.status(503).json({
         ok: false,
-        code: 'PEXELS_NOT_CONFIGURED',
-        error: 'PEXELS_API_KEY is not configured in environment variables.',
+        code: 'PIXABAY_NOT_CONFIGURED',
+        error: 'PIXABAY_API_KEY is not configured in environment variables.',
       });
     }
 
-    // Photos tab: use Pexels Photos if PEXELS_API_KEY is configured, otherwise fall back to Pixabay Photos
-    if (pexelsKey && !pexelsKey.includes('YOUR_')) {
+    // Photos tab: use Pixabay with the same Pixabay API key when configured
+    if (hasPixabay) {
+      const fetchPixabayPhotos = async (term: string) => {
+        const upstreamUrl = `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(term)}&image_type=photo&per_page=20&safesearch=true`;
+        return fetch(upstreamUrl, { headers: { Accept: 'application/json' } });
+      };
+
+      const upstreamRes = await fetchPixabayPhotos(query);
+      if (!upstreamRes.ok) {
+        const errText = await upstreamRes.text().catch(() => '');
+        return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
+          ok: false,
+          error: errText || `Pixabay API error (${upstreamRes.status})`,
+        });
+      }
+
+      let data: any = await upstreamRes.json().catch(() => null);
+      let rawHits: any[] = Array.isArray(data?.hits) ? data.hits : [];
+      if (rawHits.length === 0 && query.includes(' ')) {
+        const broaderTerm = query.toLowerCase() === 'islamic background' ? 'mosque' : query.split(' ')[0];
+        const retryRes = await fetchPixabayPhotos(broaderTerm).catch(() => null);
+        if (retryRes && retryRes.ok) {
+          const retryData: any = await retryRes.json().catch(() => null);
+          if (Array.isArray(retryData?.hits) && retryData.hits.length > 0) {
+            data = retryData;
+            rawHits = retryData.hits;
+          }
+        }
+      }
+
+      const hits = mapPixabayPhotos(rawHits, query);
+      return res.json({
+        ok: true,
+        mediaType: 'photos',
+        provider: 'Pixabay',
+        query,
+        totalHits: Number(data?.totalHits) || hits.length,
+        hits,
+      });
+    }
+
+    if (hasPexels) {
       const upstreamUrl = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=20`;
       const upstreamRes = await fetch(upstreamUrl, {
         headers: {
@@ -3363,48 +3474,10 @@ async function handleStockMediaSearch(req: express.Request, res: express.Respons
       });
     }
 
-    if (!pixabayKey || pixabayKey.includes('YOUR_')) {
-      return res.status(503).json({
-        ok: false,
-        code: 'PEXELS_NOT_CONFIGURED',
-        error: 'PEXELS_API_KEY or PIXABAY_API_KEY is not configured in environment variables.',
-      });
-    }
-
-    const upstreamUrl = `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(query)}&image_type=photo&per_page=20&safesearch=true`;
-    const upstreamRes = await fetch(upstreamUrl, {
-      headers: { Accept: 'application/json' },
-    });
-    if (!upstreamRes.ok) {
-      const errText = await upstreamRes.text().catch(() => '');
-      return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
-        ok: false,
-        error: errText || `Pixabay API error (${upstreamRes.status})`,
-      });
-    }
-
-    const data: any = await upstreamRes.json();
-    const hits = Array.isArray(data?.hits)
-      ? data.hits.slice(0, 20).map((item: any) => ({
-          id: item.id,
-          tags: typeof item.tags === 'string' ? item.tags : '',
-          previewURL: sanitizeHttpsMediaUrl(item.previewURL || item.webformatURL),
-          webformatURL: sanitizeHttpsMediaUrl(item.webformatURL || item.previewURL),
-          largeImageURL: sanitizeHttpsMediaUrl(item.largeImageURL || item.webformatURL),
-          user: sanitizeServerText(item.user || 'Pixabay Creator', 80) || 'Pixabay Creator',
-          imageWidth: Number(item.imageWidth) || 1280,
-          imageHeight: Number(item.imageHeight) || 720,
-          source: 'Pixabay' as const,
-        }))
-      : [];
-
-    return res.json({
-      ok: true,
-      mediaType: 'photos',
-      provider: 'Pixabay',
-      query,
-      totalHits: Number(data?.totalHits) || hits.length,
-      hits,
+    return res.status(503).json({
+      ok: false,
+      code: 'PIXABAY_NOT_CONFIGURED',
+      error: 'PIXABAY_API_KEY is not configured in environment variables.',
     });
   } catch (err: any) {
     return res.status(500).json({
@@ -4487,13 +4560,49 @@ app.post('/api/meilisearch/index-user', async (req, res) => {
 registerAdminHubRoutes(app);
 registerPaymentAndAdsRoutes(app);
 registerCommunityHubRoutes(app, USER_DIRECTORY_DATA_DIR);
+registerQuranTeacherRoutes(app, USER_DIRECTORY_DATA_DIR);
+oneSignalPushController = registerOneSignalPushService(app, {
+  dataDir: USER_DIRECTORY_DATA_DIR,
+  onBroadcastRealtime: (record) => {
+    const sseRecord = {
+      id: record.id,
+      from: 'onesignal',
+      to: 'all',
+      type: record.category === 'new_video' ? 'new_post' : 'broadcast',
+      postId: record.postId,
+      read: false,
+      title: record.title,
+      body: record.body,
+      image: record.image,
+      avatar: '/icon-192.png',
+      link: record.link,
+      totalTargeted: Math.max(fcmRegistry.size, 1),
+      sentCount: Math.max(fcmRegistry.size, 1),
+      createdAt: new Date().toISOString(),
+    };
+    const ssePayload = `data: ${JSON.stringify(sseRecord)}\n\n`;
+    for (const clientRes of Array.from(ssePushClients)) {
+      try {
+        clientRes.write(ssePayload);
+      } catch {
+        ssePushClients.delete(clientRes);
+      }
+    }
+    broadcastLog.unshift(sseRecord);
+    if (broadcastLog.length > 50) broadcastLog.length = 50;
+  },
+});
 
 async function startServer() {
   const httpServer = http.createServer(app);
 
-  // Ensure service-worker.js, manifest.json, and /.well-known/assetlinks.json are served with compliant headers
+  // Ensure service-worker.js, OneSignal SWs, manifest.json, and /.well-known/assetlinks.json are served with compliant headers
   app.use((req, res, next) => {
-    if (req.path === '/service-worker.js') {
+    if (
+      req.path === '/service-worker.js' ||
+      req.path === '/OneSignalSDKWorker.js' ||
+      req.path === '/OneSignalSDKUpdaterWorker.js'
+    ) {
       res.setHeader('Service-Worker-Allowed', '/');
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     } else if (req.path === '/manifest.json') {

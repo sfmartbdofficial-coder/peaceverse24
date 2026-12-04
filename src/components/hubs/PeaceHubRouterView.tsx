@@ -7,11 +7,15 @@ import { HubNikahView } from './HubNikahView';
 import { HubFatwaQariView } from './HubFatwaQariView';
 import { HubGlobalAzanView } from './HubGlobalAzanView';
 import { HubKidsZoneView } from './HubKidsZoneView';
+import { HubQuranTeacherView } from './HubQuranTeacherView';
 
 interface PeaceHubRouterViewProps {
   hubId: HubPageId;
   currentUserId?: string;
   currentUserName?: string;
+  currentUserAvatar?: string;
+  peaceCoins?: number;
+  onEarnPeaceCoins?: (amount: number) => void;
   onBack: () => void;
   onShareLink?: (title: string, text: string) => void;
 }
@@ -20,6 +24,9 @@ export const PeaceHubRouterView: React.FC<PeaceHubRouterViewProps> = ({
   hubId,
   currentUserId,
   currentUserName,
+  currentUserAvatar,
+  peaceCoins,
+  onEarnPeaceCoins,
   onBack,
   onShareLink,
 }) => {
@@ -76,6 +83,18 @@ export const PeaceHubRouterView: React.FC<PeaceHubRouterViewProps> = ({
         <HubKidsZoneView
           currentUserName={currentUserName}
           onBack={onBack}
+        />
+      );
+    case 'quran_teacher':
+      return (
+        <HubQuranTeacherView
+          currentUserId={currentUserId}
+          currentUserName={currentUserName}
+          currentUserAvatar={currentUserAvatar}
+          peaceCoins={peaceCoins}
+          onEarnPeaceCoins={onEarnPeaceCoins}
+          onBack={onBack}
+          onShareCertificate={onShareLink}
         />
       );
     default:

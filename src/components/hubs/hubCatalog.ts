@@ -12,14 +12,15 @@ export type HubPageId =
   | 'nikah'
   | 'fatwa_qari'
   | 'global_azan'
-  | 'kids_zone';
+  | 'kids_zone'
+  | 'quran_teacher';
 
 export interface HubCardDefinition {
   id: HubPageId;
   title: string;
   subtitle: string;
   image?: string;
-  customVisual?: 'global_azan_map';
+  customVisual?: 'global_azan_map' | 'quran_teacher_card';
   accentClass: string;
   titleBgClass: string;
 }
@@ -80,5 +81,13 @@ export const HUB_CARDS: HubCardDefinition[] = [
     image: kidsZoneImg,
     accentClass: 'border-sky-200 bg-sky-50 text-zinc-950',
     titleBgClass: 'bg-sky-50 text-zinc-950',
+  },
+  {
+    id: 'quran_teacher',
+    title: 'AI Quran Teacher - Learn with AI',
+    subtitle: 'শুদ্ধ তেলাওয়াত · মাখরাজ · সার্টিফিকেট',
+    customVisual: 'quran_teacher_card',
+    accentClass: 'border-[#D4AF37]/60 bg-[#0E5A3D] text-white',
+    titleBgClass: 'bg-[#0E5A3D] text-white',
   },
 ];

@@ -51,6 +51,9 @@ import {
   Sliders,
   Clapperboard,
   Gift,
+  BookOpen,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import {
   BackgroundMusicTrack,
@@ -81,6 +84,9 @@ import { isShortDurationPost } from '../../utils/videoDuration';
 import { normalizeChannelHandle } from '../../utils/channelHandle';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 import { YtJamendoMusicModal } from './YtJamendoMusicModal';
+import { QuranParentDashboardModal } from '../hubs/QuranParentDashboardModal';
+import { loadPeaceSettings } from '../../utils/settingsStorage';
+import { setNotificationsMasterEnabled } from '../../lib/oneSignal';
 
 export type PeaceStudioSection =
   | 'dashboard'
@@ -238,6 +244,17 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [studioToast, setStudioToast] = useState<string | null>(null);
+  const [showParentDashboard, setShowParentDashboard] = useState(false);
+  const [notificationsOn, setNotificationsOn] = useState<boolean>(
+    () => loadPeaceSettings().notificationsEnabled !== false
+  );
+  const [notifToggleBusy, setNotifToggleBusy] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setNotificationsOn(loadPeaceSettings().notificationsEnabled !== false);
+    window.addEventListener('peaceverse:settings-updated', sync);
+    return () => window.removeEventListener('peaceverse:settings-updated', sync);
+  }, []);
 
   const showToast = (msg: string) => {
     setStudioToast(msg);
@@ -3368,7 +3385,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                         Halal Stock Photos &amp; Videos
                       </h2>
                       <p className="text-xs text-neutral-500">
-                        Islamic background, mosque, quran, nature &amp; kaaba visuals via Pexels
+                        Islamic background, mosque, quran, nature &amp; kaaba visuals via Pixabay
                       </p>
                     </div>
                   </div>
@@ -3462,6 +3479,67 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                         বাংলা
                       </button>
                     </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-neutral-200 flex items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          notificationsOn
+                            ? 'bg-[#16A34A] text-white'
+                            : 'bg-neutral-200 text-neutral-600'
+                        }`}
+                      >
+                        {notificationsOn ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+                      </div>
+                      <div>
+                        <p className="font-extrabold text-neutral-950">Notifications ON/OFF</p>
+                        <p className="text-neutral-500">
+                          Dhaka Prayer (5m before) • 7 AM Daily Ayat • New Videos
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={notifToggleBusy}
+                      onClick={async () => {
+                        setNotifToggleBusy(true);
+                        try {
+                          const res = await setNotificationsMasterEnabled(!notificationsOn, userProfile.id);
+                          setNotificationsOn(res.enabled);
+                          showToast(res.enabled ? 'Notifications turned ON' : 'Notifications turned OFF');
+                        } finally {
+                          setNotifToggleBusy(false);
+                        }
+                      }}
+                      className={`h-9 px-3.5 rounded-lg font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 ${
+                        notificationsOn
+                          ? 'bg-[#16A34A] hover:bg-[#15803D] text-white'
+                          : 'bg-neutral-300 hover:bg-neutral-400 text-neutral-900'
+                      }`}
+                    >
+                      {notificationsOn ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                      <span>{notificationsOn ? 'Notifications ON' : 'Notifications OFF'}</span>
+                    </button>
+                  </div>
+
+                  <div className="pt-3 border-t border-neutral-200 flex items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-[#0E5A3D] text-[#D4AF37] flex items-center justify-center shrink-0">
+                        <BookOpen className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="font-extrabold text-neutral-950">Parent Dashboard (AI Quran Teacher)</p>
+                        <p className="text-neutral-500">Today minutes, weekly chart, mistaken words &amp; 9 PM report</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowParentDashboard(true)}
+                      className="h-9 px-3.5 rounded-lg bg-[#0E5A3D] hover:bg-[#09432D] text-white font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <span>Open</span>
+                    </button>
                   </div>
 
                   {!isAppInstalled && onInstallApp && (
@@ -4019,6 +4097,11 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
           }
           showToast(`Background video selected (${vid.author})`);
         }}
+      />
+
+      <QuranParentDashboardModal
+        isOpen={showParentDashboard}
+        onClose={() => setShowParentDashboard(false)}
       />
     </div>
   );

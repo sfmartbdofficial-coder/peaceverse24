@@ -222,39 +222,6 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@400;500;600;700&family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <script>
-      (function() {
-        try {
-          var isInIframe = window.self !== window.top;
-          var host = window.location.hostname || '';
-          var isPreviewHost =
-            host === 'localhost' ||
-            host === '127.0.0.1' ||
-            host.endsWith('.local') ||
-            host.endsWith('.run.app');
-          if (isInIframe || isPreviewHost) {
-            return;
-          }
-
-          window.OneSignalDeferred = window.OneSignalDeferred || [];
-          window.OneSignalDeferred.push(async function(OneSignal) {
-            try {
-              await OneSignal.init({
-                appId: "d7171105-cf96-46f8-89a7-f694833f1b97",
-                serviceWorkerParam: { scope: '/onesignal/' },
-              });
-            } catch (err) {
-              console.warn('OneSignal init notice:', err);
-            }
-          });
-
-          var osScript = document.createElement('script');
-          osScript.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
-          osScript.defer = true;
-          document.head.appendChild(osScript);
-        } catch (e) {}
-      })();
-    </script>
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-QZW01R2S92"></script>
     <script>
       window.dataLayer = window.dataLayer || [];

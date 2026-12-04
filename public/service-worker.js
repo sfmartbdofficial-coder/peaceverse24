@@ -209,6 +209,20 @@ self.addEventListener('message', (event) => {
     return;
   }
 
+  if (event.data && event.data.type === 'PEACEVERSE_SYNC_ONESIGNAL_SCHEDULES') {
+    const p = event.data.payload || {};
+    if (typeof p.enabled === 'boolean') {
+      oneSignalSchedulesEnabled = p.enabled;
+    }
+    if (Array.isArray(p.dhakaPrayerAlerts) && p.dhakaPrayerAlerts.length > 0) {
+      dhakaPrayerAlerts = p.dhakaPrayerAlerts;
+    }
+    if (p.dailyAyat && typeof p.dailyAyat === 'object') {
+      dailyAyatPayload = p.dailyAyat;
+    }
+    return;
+  }
+
   if (event.data && event.data.type === 'PEACEVERSE_TRIGGER_ADHAN_TEST') {
     const { prayerName = 'Maghrib', time = '17:15', city } = event.data.payload || {};
     if (typeof city === 'string' && city.trim()) {
@@ -356,3 +370,97 @@ function checkSwPrayerTime() {
 }
 
 setInterval(checkSwPrayerTime, 60 * 1000);
+
+// ==========================================
+// DHAKA 5-MIN PRE-PRAYER + 7:00 AM DAILY AYAT SCHEDULER
+// ==========================================
+let oneSignalSchedulesEnabled = true;
+let dhakaPrayerAlerts = [
+  { prayer: 'Fajr', prayerTime: '05:05', notifyAt: '05:00', prayerTime12h: '5:05 AM' },
+  { prayer: 'Dhuhr', prayerTime: '11:55', notifyAt: '11:50', prayerTime12h: '11:55 AM' },
+  { prayer: 'Asr', prayerTime: '15:18', notifyAt: '15:13', prayerTime12h: '3:18 PM' },
+  { prayer: 'Maghrib', prayerTime: '17:15', notifyAt: '17:10', prayerTime12h: '5:15 PM' },
+  { prayer: 'Isha', prayerTime: '18:34', notifyAt: '18:29', prayerTime12h: '6:34 PM' },
+];
+let dailyAyatPayload = {
+  ref: '94:5-6',
+  surahName: 'Ash-Sharh',
+  english: 'Indeed, with hardship comes ease.',
+  bangla: 'নিশ্চয়ই কষ্টের সাথেই স্বস্তি আছে।',
+};
+let lastDhakaPrePrayerKey = '';
+let lastDailyAyatDateKey = '';
+
+function getDhakaDateAndHHMM() {
+  try {
+    const now = new Date();
+    const dateKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+    const hhmm = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Dhaka',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(now);
+    return { dateKey, hhmm };
+  } catch {
+    return { dateKey: new Date().toISOString().slice(0, 10), hhmm: getCurrentHHMM() };
+  }
+}
+
+function checkDhakaPrePrayerAndAyat() {
+  if (!oneSignalSchedulesEnabled) return;
+  const { dateKey, hhmm } = getDhakaDateAndHHMM();
+
+  // 1. 5 minutes before every Dhaka prayer time
+  if (Array.isArray(dhakaPrayerAlerts)) {
+    for (let i = 0; i < dhakaPrayerAlerts.length; i++) {
+      const item = dhakaPrayerAlerts[i];
+      if (!item || !item.notifyAt || !item.prayer) continue;
+      if (hhmm === item.notifyAt) {
+        const key = dateKey + ':' + item.prayer;
+        if (lastDhakaPrePrayerKey === key) break;
+        lastDhakaPrePrayerKey = key;
+        self.registration
+          .showNotification('🕌 ' + item.prayer + ' Prayer in 5 Minutes (Dhaka)', {
+            body: item.prayer + ' begins at ' + (item.prayerTime12h || item.prayerTime) + ' in Dhaka, Bangladesh. Prepare for Wudu & Salah.',
+            icon: '/icon-192.png',
+            badge: '/icon-192.png',
+            vibrate: [200, 100, 200],
+            tag: 'dhaka-prayer-5m-' + item.prayer + '-' + dateKey,
+            renotify: true,
+            data: { url: '/?tab=home' },
+          })
+          .catch(() => {});
+        break;
+      }
+    }
+  }
+
+  // 2. Daily Quran Ayat at 7:00 AM Dhaka time
+  if (hhmm === '07:00' && lastDailyAyatDateKey !== dateKey) {
+    lastDailyAyatDateKey = dateKey;
+    const ayat = dailyAyatPayload || {};
+    self.registration
+      .showNotification(
+        '📖 Daily Quran Ayat — ' + (ayat.surahName || 'Al-Quran') + ' (' + (ayat.ref || '') + ')',
+        {
+          body: (ayat.english || '') + (ayat.bangla ? ' • ' + ayat.bangla : ''),
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          vibrate: [180, 80, 180],
+          tag: 'daily-ayat-' + dateKey,
+          renotify: true,
+          data: { url: '/?tab=home' },
+        }
+      )
+      .catch(() => {});
+  }
+}
+
+setInterval(checkDhakaPrePrayerAndAyat, 30 * 1000);
+

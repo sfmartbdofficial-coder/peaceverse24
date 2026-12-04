@@ -62,6 +62,11 @@ import { GlobalPrayerQiblaView } from './components/global/GlobalPrayerQiblaView
 import { FbBlogView } from './components/facebook/FbBlogView';
 import { PeaceHubRouterView } from './components/hubs/PeaceHubRouterView';
 import type { HubPageId } from './components/hubs/hubCatalog';
+import {
+  checkAndTriggerNinePmReport,
+  loadQuranTeacherState,
+  saveQuranTeacherState,
+} from './utils/quranTeacherStorage';
 import { tryAutoGoogleOneTapSignIn } from './lib/googleOneTap';
 import {
   GLOBAL_CITIES,
@@ -167,6 +172,14 @@ import {
   subscribeToServerPushStream,
   broadcastCreatorNotification,
 } from './lib/fcm';
+import {
+  ONESIGNAL_FIRST_PROMPT_MESSAGE,
+  ONESIGNAL_PROMPTED_STORAGE_KEY,
+  initOneSignalSdk,
+  requestOneSignalFirstOpenPermission,
+  syncDhakaFiveMinAndAyatToSw,
+  isNotificationsMasterEnabled,
+} from './lib/oneSignal';
 import { loadPeaceSettings, savePeaceSettings } from './utils/settingsStorage';
 import { tickScreenTimeSeconds } from './utils/privacyMask';
 import {
@@ -615,6 +628,17 @@ export default function App() {
   const [backupReminderDismissed, setBackupReminderDismissed] = useState<boolean>(
     () => checkDailyBackupReminder().dismissedToday
   );
+  const [ninePmParentReportToast, setNinePmParentReportToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    const checkReport = () => {
+      const msg = checkAndTriggerNinePmReport(loadQuranTeacherState(), saveQuranTeacherState);
+      if (msg) setNinePmParentReportToast(msg);
+    };
+    checkReport();
+    const timer = window.setInterval(checkReport, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Military-grade mount security: HTTPS enforce, API key env warning, exposed URL key blocker
   useEffect(() => {
@@ -626,45 +650,60 @@ export default function App() {
     }
   }, []);
 
-  // Request notification permission ONCE on site load & register FCM token with VAPID key
+  // Initialize OneSignal SDK + sync Dhaka 5-min Prayer & 7 AM Ayat schedules + First-open permission prompt
   useEffect(() => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (typeof window === 'undefined') return;
     if (window.location.pathname.toLowerCase().startsWith('/admin')) return;
 
-    let cancelled = false;
     const uid = firebaseUser?.uid;
+    void initOneSignalSdk(uid);
+    void syncDhakaFiveMinAndAyatToSw();
+
+    const onSettingsUpdated = () => {
+      void syncDhakaFiveMinAndAyatToSw();
+    };
+    window.addEventListener('peaceverse:settings-updated', onSettingsUpdated);
+
+    if (!('Notification' in window)) {
+      return () => {
+        window.removeEventListener('peaceverse:settings-updated', onSettingsUpdated);
+      };
+    }
 
     if (Notification.permission === 'granted') {
       void syncExistingFcmToken(uid);
       setShowPushOptInBanner(false);
-      return;
+      return () => {
+        window.removeEventListener('peaceverse:settings-updated', onSettingsUpdated);
+      };
     }
 
-    if (Notification.permission === 'denied') {
+    if (Notification.permission === 'denied' || !isNotificationsMasterEnabled()) {
       setShowPushOptInBanner(false);
-      return;
+      return () => {
+        window.removeEventListener('peaceverse:settings-updated', onSettingsUpdated);
+      };
     }
 
     let alreadyPrompted = false;
     try {
-      alreadyPrompted = localStorage.getItem(PUSH_PROMPTED_STORAGE_KEY) === '1';
+      alreadyPrompted =
+        localStorage.getItem(ONESIGNAL_PROMPTED_STORAGE_KEY) === '1' ||
+        localStorage.getItem(PUSH_PROMPTED_STORAGE_KEY) === '1';
     } catch {}
-    if (alreadyPrompted) return;
+    if (alreadyPrompted) {
+      return () => {
+        window.removeEventListener('peaceverse:settings-updated', onSettingsUpdated);
+      };
+    }
 
-    const timer = window.setTimeout(async () => {
-      if (cancelled) return;
-      const result = await enableWebPushNotifications(uid);
-      if (cancelled) return;
-      if (!result.granted && result.permission === 'default') {
-        setShowPushOptInBanner(true);
-      } else {
-        setShowPushOptInBanner(false);
-      }
+    const timer = window.setTimeout(() => {
+      setShowPushOptInBanner(true);
     }, 650);
 
     return () => {
-      cancelled = true;
       window.clearTimeout(timer);
+      window.removeEventListener('peaceverse:settings-updated', onSettingsUpdated);
     };
   }, [firebaseUser?.uid]);
 
@@ -3735,6 +3774,24 @@ export default function App() {
         </div>
       )}
 
+      {ninePmParentReportToast && (
+        <div className="fixed top-16 right-4 z-50 max-w-xs bg-[#0E5A3D] text-white border border-[#D4AF37] text-xs font-bold px-4 py-3 rounded-xl shadow-xl flex items-center justify-between gap-2">
+          <div>
+            <p className="text-[10px] uppercase tracking-wider text-[#D4AF37]">
+              9 PM Parent Report
+            </p>
+            <p>{ninePmParentReportToast}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNinePmParentReportToast(null)}
+            className="text-white/80 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {urlKeyBlockedMsg && (
         <div className="bg-rose-600 text-white text-xs font-bold px-4 py-2 flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5">
@@ -3808,19 +3865,19 @@ export default function App() {
         />
       )}
 
-      {/* One-time Push Notification Opt-in Banner (fallback when mobile browser blocks auto-prompt) */}
+      {/* One-time First-Open OneSignal Notification Prompt */}
       {showPushOptInBanner && !isShortsTab && (
-        <div className="bg-emerald-50 border-b border-emerald-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-[#16A34A] text-white flex items-center justify-center shrink-0">
-              <Bell className="w-4 h-4" />
+        <div className="bg-emerald-50 border-b border-emerald-200 px-3 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-full bg-[#0E5A3D] text-[#D4AF37] flex items-center justify-center shrink-0">
+              <Bell className="w-5 h-5" />
             </span>
             <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-extrabold text-zinc-950 truncate">
-                নতুন ছবি ও ভিডিও পোস্টের নোটিফিকেশন চালু করুন
+              <p className="text-xs sm:text-sm font-extrabold text-zinc-950">
+                {ONESIGNAL_FIRST_PROMPT_MESSAGE}
               </p>
-              <p className="text-[11px] text-zinc-600 truncate">
-                কেউ নতুন পোস্ট করলেই সাথে সাথে মোবাইলে নোটিফিকেশন পাবেন
+              <p className="text-[11px] text-zinc-600">
+                Dhaka Prayer Time (5 min before) • Daily Ayat at 7 AM • New Videos
               </p>
             </div>
           </div>
@@ -3831,8 +3888,10 @@ export default function App() {
               onClick={async () => {
                 setPushOptInBusy(true);
                 try {
-                  await enableWebPushNotifications(firebaseUser?.uid);
+                  await requestOneSignalFirstOpenPermission(firebaseUser?.uid);
+                  void syncDhakaFiveMinAndAyatToSw();
                   try {
+                    localStorage.setItem(ONESIGNAL_PROMPTED_STORAGE_KEY, '1');
                     localStorage.setItem(PUSH_PROMPTED_STORAGE_KEY, '1');
                   } catch {}
                   setShowPushOptInBanner(false);
@@ -3840,22 +3899,23 @@ export default function App() {
                   setPushOptInBusy(false);
                 }
               }}
-              className="min-h-[44px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+              className="min-h-[42px] px-4 rounded-xl bg-[#0E5A3D] hover:bg-[#09432D] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
             >
-              {pushOptInBusy ? 'চালু হচ্ছে...' : 'অনুমতি দিন'}
+              {pushOptInBusy ? 'Enabling...' : 'Allow'}
             </button>
             <button
               type="button"
               onClick={() => {
                 try {
+                  localStorage.setItem(ONESIGNAL_PROMPTED_STORAGE_KEY, '1');
                   localStorage.setItem(PUSH_PROMPTED_STORAGE_KEY, '1');
                 } catch {}
                 setShowPushOptInBanner(false);
               }}
-              aria-label="বন্ধ করুন"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 flex items-center justify-center cursor-pointer"
+              aria-label="Not Now"
+              className="min-h-[42px] px-3 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 text-xs font-bold flex items-center justify-center cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              Not Now
             </button>
           </div>
         </div>
@@ -4037,6 +4097,13 @@ export default function App() {
             hubId={activeHubPage}
             currentUserId={firebaseUser?.uid || effectiveProfile.id}
             currentUserName={effectiveProfile.channelName || effectiveProfile.name}
+            currentUserAvatar={
+              effectiveProfile.isCreator
+                ? effectiveProfile.channelAvatar || effectiveProfile.avatar
+                : effectiveProfile.avatar
+            }
+            peaceCoins={effectiveProfile.goldenCoins ?? 0}
+            onEarnPeaceCoins={handleAddGoldenCoins}
             onBack={() => setActiveHubPage(null)}
             onShareLink={(title, text) =>
               setShareTarget({
@@ -4165,10 +4232,11 @@ export default function App() {
         )}
       </main>
 
-      {/* 3. 5-BUTTON Bottom Navigation: Home | Shorts | + Upload | Live | My Channel */}
+      {/* 3. 6-BUTTON Bottom Navigation: Home | Shorts | + Upload | Live | Learn Quran | My Channel */}
       {!isShortsTab && (
         <YtBottomNav
           activeTab={navActiveTab}
+          isLearnQuranActive={activeHubPage === 'quran_teacher'}
           liveRoomsCount={liveRooms.length}
           hasChannel={Boolean(effectiveProfile.isCreator)}
           isAuthenticated={Boolean(firebaseUser)}
@@ -4189,6 +4257,12 @@ export default function App() {
           onSelectLive={() => {
             setLiveResetTick((t) => t + 1);
             navigateToTab('live');
+          }}
+          onSelectLearnQuran={() => {
+            setActiveChannelHandle(null);
+            setCurrentTab('home');
+            setActiveHubPage('quran_teacher');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onSelectProfile={() => {
             setStudioTab('videos');

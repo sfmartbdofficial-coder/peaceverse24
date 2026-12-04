@@ -52,6 +52,7 @@ import {
   User,
   Clapperboard,
   TrendingUp,
+  BookOpen,
 } from 'lucide-react';
 import {
   BackgroundMusicTrack,
@@ -90,6 +91,9 @@ import { normalizeChannelHandle } from '../../utils/channelHandle';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 import { YtJamendoMusicModal } from './YtJamendoMusicModal';
 import { PeaceStudioWorkspace, PeaceStudioSection } from './PeaceStudioWorkspace';
+import { QuranParentDashboardModal } from '../hubs/QuranParentDashboardModal';
+import { loadPeaceSettings } from '../../utils/settingsStorage';
+import { setNotificationsMasterEnabled } from '../../lib/oneSignal';
 
 export type StudioTab = 'upload' | 'videos' | 'wallet' | 'nid' | 'safety' | 'settings';
 
@@ -237,6 +241,17 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [channelSort, setChannelSort] = useState<'latest' | 'popular'>('latest');
   const [channelAnalyticsOpen, setChannelAnalyticsOpen] = useState(false);
   const [showLiveOptionsSheet, setShowLiveOptionsSheet] = useState(false);
+  const [showParentDashboard, setShowParentDashboard] = useState(false);
+  const [notificationsOn, setNotificationsOn] = useState<boolean>(
+    () => loadPeaceSettings().notificationsEnabled !== false
+  );
+  const [notifToggleBusy, setNotifToggleBusy] = useState(false);
+
+  React.useEffect(() => {
+    const sync = () => setNotificationsOn(loadPeaceSettings().notificationsEnabled !== false);
+    window.addEventListener('peaceverse:settings-updated', sync);
+    return () => window.removeEventListener('peaceverse:settings-updated', sync);
+  }, []);
 
   // Viewer preview Subscribe + Bell Notification state
   const [previewBell, setPreviewBell] = useState<BellNotificationPref>(() =>
@@ -2821,7 +2836,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                       <span className="truncate max-w-[260px]">
                         {studioVideoFile
                           ? studioVideoFile.name
-                          : `Stock Video (${studioStockVideoAuthor || 'Pexels'})`}
+                          : `Stock Video (${studioStockVideoAuthor || 'Pixabay'})`}
                       </span>
                       {(studioMediaKind === 'video' || studioStockVideoUrl) && studioVideoDuration > 0 && (
                         <span>({formatStudioSeconds(studioVideoDuration)})</span>
@@ -3094,7 +3109,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               </div>
 
               <p className="text-xs text-zinc-300 leading-relaxed">
-                Search free Halal photos &amp; background videos (mosque, quran, nature, kaaba) from Pexels for your videos.
+                Search free Halal photos &amp; background videos (mosque, quran, nature, kaaba) from Pixabay for your videos.
               </p>
 
               {studioStockVideoUrl && (
@@ -3528,6 +3543,68 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             </div>
           </div>
 
+          <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div
+                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                  notificationsOn
+                    ? 'bg-[#16A34A] text-white'
+                    : 'bg-zinc-200 text-zinc-600'
+                }`}
+              >
+                {notificationsOn ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+              </div>
+              <div>
+                <p className="text-sm font-extrabold text-zinc-950">Notifications ON/OFF</p>
+                <p className="text-xs text-zinc-600">
+                  Dhaka Prayer (5m before) • 7 AM Daily Ayat • New Videos
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={notifToggleBusy}
+              onClick={async () => {
+                setNotifToggleBusy(true);
+                try {
+                  const res = await setNotificationsMasterEnabled(!notificationsOn, userProfile.id);
+                  setNotificationsOn(res.enabled);
+                } finally {
+                  setNotifToggleBusy(false);
+                }
+              }}
+              className={`h-9 px-3.5 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors disabled:opacity-60 ${
+                notificationsOn
+                  ? 'bg-[#16A34A] hover:bg-[#15803D] text-white'
+                  : 'bg-zinc-300 hover:bg-zinc-400 text-zinc-900'
+              }`}
+            >
+              {notificationsOn ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+              <span>{notificationsOn ? 'Notifications ON' : 'Notifications OFF'}</span>
+            </button>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[#0E5A3D]/5 border border-[#0E5A3D]/25 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-lg bg-[#0E5A3D] text-[#D4AF37] flex items-center justify-center shrink-0">
+                <BookOpen className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-sm font-extrabold text-zinc-950">Parent Dashboard</p>
+                <p className="text-xs text-zinc-600">
+                  AI Quran Teacher · Today minutes, Surahs, weak words &amp; 9 PM report
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowParentDashboard(true)}
+              className="h-9 px-3.5 rounded-full bg-[#0E5A3D] hover:bg-[#09432D] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <span>Open</span>
+            </button>
+          </div>
+
           {!isAppInstalled && onInstallApp && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
               <div>
@@ -3633,7 +3710,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             setStudioTitle(vid.tags.slice(0, 90));
           }
           setStudioUploadErr(null);
-          setStudioUploadOk('Pexels থেকে ব্যাকগ্রাউন্ড ভিডিও যুক্ত হয়েছে।');
+          setStudioUploadOk('Pixabay থেকে ব্যাকগ্রাউন্ড ভিডিও যুক্ত হয়েছে।');
         }}
       />
 
@@ -3647,6 +3724,11 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
           stopStudioMusicPreview();
           setStudioMusic({ ...track, volume: studioMusicVolume });
         }}
+      />
+
+      <QuranParentDashboardModal
+        isOpen={showParentDashboard}
+        onClose={() => setShowParentDashboard(false)}
       />
     </div>
   );

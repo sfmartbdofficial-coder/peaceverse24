@@ -25,6 +25,9 @@ import {
   X,
   Check,
   ShieldAlert,
+  Bell,
+  Clock,
+  BookOpen,
 } from 'lucide-react';
 import {
   ADMIN_SERVICES_CATALOG,
@@ -117,8 +120,16 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
   const [keyDrafts, setKeyDrafts] = useState<Record<string, { primary: string; secondary: string; show: boolean }>>({});
   const [savingServiceId, setSavingServiceId] = useState<AdminServiceId | null>(null);
 
-  // OneSignal Push Form
+  // OneSignal Push Form & Live Schedule Status
   const [notifTitle, setNotifTitle] = useState('Peaceverse24 Live & New Shorts Update');
+  const [newVideoTitle, setNewVideoTitle] = useState('');
+  const [oneSignalStatus, setOneSignalStatus] = useState<{
+    appId: string;
+    dhakaClock: string;
+    dhakaPrayerAlerts: Array<{ prayer: string; notifyAt: string; prayerTime12h: string }>;
+    dailyAyatSchedule?: { time: string; todayAyat?: { ref: string; surahName: string } };
+    totalDispatched: number;
+  } | null>(null);
   const [actionBusyKey, setActionBusyKey] = useState<string | null>(null);
   const [policyDraft, setPolicyDraft] = useState<PlatformMonetizationPolicy>({
     monetizationEnabled: true,
@@ -189,6 +200,12 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
   useEffect(() => {
     if (sessionToken) {
       void fetchHubStatus(sessionToken);
+      fetch('/api/onesignal/status', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.ok) setOneSignalStatus(d);
+        })
+        .catch(() => {});
     }
   }, [sessionToken, fetchHubStatus]);
 
@@ -816,12 +833,46 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
       case 'onesignal':
         return (
           <div className="space-y-2.5">
-            <div className="p-3 rounded-xl bg-[#0B0F17] border border-slate-800 flex items-center justify-between">
-              <span className="text-xs text-slate-400">How Many Seen</span>
-              <span className="text-base font-extrabold text-emerald-400 tabular-nums">
-                {m.onesignal.seenCount.toLocaleString()} ({m.onesignal.seenRatePct}%)
-              </span>
+            <div className="p-3 rounded-xl bg-[#0B0F17] border border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">App ID</span>
+                <span className="text-[11px] font-mono text-emerald-400">
+                  {oneSignalStatus?.appId || 'd7171105-cf96-46f8-89a7-f694833f1b97'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">How Many Seen</span>
+                <span className="text-sm font-extrabold text-emerald-400 tabular-nums">
+                  {m.onesignal.seenCount.toLocaleString()} ({m.onesignal.seenRatePct}%)
+                </span>
+              </div>
+              {oneSignalStatus?.dhakaPrayerAlerts?.length ? (
+                <div className="pt-1.5 border-t border-slate-800 text-[10px] text-slate-300 space-y-1">
+                  <div className="flex items-center gap-1 text-amber-300 font-bold">
+                    <Clock className="w-3 h-3" />
+                    <span>Dhaka 5-Min Before Prayer ({oneSignalStatus.dhakaClock} BST):</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {oneSignalStatus.dhakaPrayerAlerts.map((p) => (
+                      <span
+                        key={p.prayer}
+                        className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700"
+                      >
+                        {p.prayer}: {p.notifyAt}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1 text-emerald-300 font-semibold">
+                    <BookOpen className="w-3 h-3" />
+                    <span>
+                      Daily Ayat 7:00 AM: {oneSignalStatus.dailyAyatSchedule?.todayAyat?.surahName} (
+                      {oneSignalStatus.dailyAyatSchedule?.todayAyat?.ref})
+                    </span>
+                  </div>
+                </div>
+              ) : null}
             </div>
+
             <div className="flex gap-2">
               <input
                 type="text"
@@ -833,11 +884,117 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
               <button
                 type="button"
                 disabled={actionBusyKey === 'send_notification'}
-                onClick={() => handleRunAction('send_notification', { title: notifTitle })}
+                onClick={async () => {
+                  await handleRunAction('send_notification', { title: notifTitle });
+                  if (sessionToken) {
+                    await fetch('/api/onesignal/admin-broadcast', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${sessionToken}`,
+                      },
+                      body: JSON.stringify({ kind: 'custom', title: notifTitle, message: notifTitle }),
+                    }).catch(() => {});
+                  }
+                }}
                 className="h-9 px-3.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Send</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!sessionToken) return;
+                  setActionBusyKey('os_prayer');
+                  try {
+                    const r = await fetch('/api/onesignal/admin-broadcast', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${sessionToken}`,
+                      },
+                      body: JSON.stringify({ kind: 'test_prayer_5min', prayerName: 'Maghrib' }),
+                    });
+                    const d = await r.json().catch(() => null);
+                    showNotice(d?.ok ? `Prayer alert sent (${d.title})` : 'Prayer alert failed.');
+                  } finally {
+                    setActionBusyKey(null);
+                  }
+                }}
+                className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-amber-300 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Bell className="w-3 h-3" />
+                <span>Test Dhaka Prayer</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!sessionToken) return;
+                  setActionBusyKey('os_ayat');
+                  try {
+                    const r = await fetch('/api/onesignal/admin-broadcast', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${sessionToken}`,
+                      },
+                      body: JSON.stringify({ kind: 'test_daily_ayat' }),
+                    });
+                    const d = await r.json().catch(() => null);
+                    showNotice(d?.ok ? `Daily Ayat sent (${d.title})` : 'Daily Ayat failed.');
+                  } finally {
+                    setActionBusyKey(null);
+                  }
+                }}
+                className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <BookOpen className="w-3 h-3" />
+                <span>Test 7 AM Ayat</span>
+              </button>
+            </div>
+
+            <div className="flex gap-2 pt-1 border-t border-slate-800">
+              <input
+                type="text"
+                value={newVideoTitle}
+                onChange={(e) => setNewVideoTitle(e.target.value)}
+                placeholder="New Video Title (Notify All Users)..."
+                className="flex-1 h-8 px-2.5 rounded-lg bg-[#0B0F17] border border-slate-700 text-[11px] text-white focus:outline-none focus:border-[#16A34A]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!sessionToken || !newVideoTitle.trim()) return;
+                  setActionBusyKey('os_video');
+                  try {
+                    const r = await fetch('/api/onesignal/admin-broadcast', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${sessionToken}`,
+                      },
+                      body: JSON.stringify({
+                        kind: 'new_video',
+                        title: newVideoTitle.trim(),
+                        creatorName: 'Peaceverse24 Admin',
+                      }),
+                    });
+                    const d = await r.json().catch(() => null);
+                    if (d?.ok) {
+                      showNotice(`New Video push sent to all users!`);
+                      setNewVideoTitle('');
+                    }
+                  } finally {
+                    setActionBusyKey(null);
+                  }
+                }}
+                className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer shrink-0"
+              >
+                Notify Video
               </button>
             </div>
           </div>

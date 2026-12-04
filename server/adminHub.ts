@@ -272,7 +272,7 @@ function issueAdminSessionToken(email: string): { token: string; expiresAt: numb
   return { token: `${payload}.${sig}`, expiresAt };
 }
 
-function verifyAdminSessionToken(authHeader?: string): { email: string; exp: number } | null {
+export function verifyAdminSessionToken(authHeader?: string): { email: string; exp: number } | null {
   if (!authHeader || typeof authHeader !== 'string') return null;
   const match = authHeader.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/);
   if (!match) return null;
@@ -342,7 +342,7 @@ function getEnvKeyForService(id: AdminServiceId): { primary: string; secondary?:
     case 'onesignal':
       return {
         primary: process.env.ONESIGNAL_REST_API_KEY?.trim() || '',
-        secondary: process.env.ONESIGNAL_APP_ID?.trim() || '',
+        secondary: process.env.ONESIGNAL_APP_ID?.trim() || 'd7171105-cf96-46f8-89a7-f694833f1b97',
       };
     case 'google_analytics':
       return {

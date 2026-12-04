@@ -542,7 +542,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                         <span className="truncate max-w-[260px]">
                           {videoFile
                             ? videoFile.name
-                            : `Stock Video (${stockVideoMeta?.author || 'Pexels'})`}
+                            : `Stock Video (${stockVideoMeta?.author || 'Pixabay'})`}
                         </span>
                         {(mediaKind === 'video' || stockVideoUrl) && videoDurationSec > 0 && (
                           <span>({formatSeconds(videoDurationSec)})</span>
@@ -824,7 +824,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 </div>
 
                 <p className="text-[11px] text-zinc-300 leading-relaxed">
-                  Browse free Halal Islamic photos &amp; background videos (mosque, quran, nature, kaaba) from Pexels.
+                  Browse free Halal Islamic photos &amp; background videos (mosque, quran, nature, kaaba) from Pixabay.
                 </p>
 
                 {stockVideoUrl && (
@@ -918,7 +918,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
             setTitle(vid.tags.slice(0, 90));
           }
           setErrorMsg(null);
-          setInfoMsg('Pexels থেকে ব্যাকগ্রাউন্ড ভিডিও যুক্ত হয়েছে। এখন মিউজিক বা টাইটেল দিয়ে পাবলিশ করতে পারেন।');
+          setInfoMsg('Pixabay থেকে ব্যাকগ্রাউন্ড ভিডিও যুক্ত হয়েছে। এখন মিউজিক বা টাইটেল দিয়ে পাবলিশ করতে পারেন।');
         }}
       />
 
