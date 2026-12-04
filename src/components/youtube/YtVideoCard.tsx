@@ -32,6 +32,7 @@ interface YtVideoCardProps {
   onBoostPost?: (post: PostItem) => void;
   onOpenReportBlock: (post: PostItem) => void;
   onDeleteVideo?: (post: PostItem) => void;
+  onOpenChannel?: (post: PostItem) => void;
 }
 
 function formatCompactViews(views?: number): string {
@@ -55,6 +56,7 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
   onBoostPost,
   onOpenReportBlock,
   onDeleteVideo,
+  onOpenChannel,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const rawThumb =
@@ -145,11 +147,18 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
 
       {/* Video Info Row: Channel Avatar + Title + Channel Name + Views + Subscribe + 3-dot Menu */}
       <div className="px-3.5 pt-3 pb-2 flex items-start gap-3">
-        <img
-          src={post.author.avatar}
-          alt={post.author.name}
-          className="w-10 h-10 rounded-full object-cover border border-zinc-200 shrink-0 mt-0.5"
-        />
+        <button
+          type="button"
+          onClick={() => onOpenChannel?.(post)}
+          className="shrink-0 mt-0.5 rounded-full cursor-pointer focus:outline-none"
+          aria-label={`Open ${post.author.name} channel`}
+        >
+          <img
+            src={post.author.avatar}
+            alt={post.author.name}
+            className="w-10 h-10 rounded-full object-cover border border-zinc-200 hover:ring-2 hover:ring-[#16A34A]/50 transition-all"
+          />
+        </button>
 
         <div className="flex-1 min-w-0">
           <h3
@@ -160,7 +169,13 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
           </h3>
 
           <p className="text-xs text-zinc-600 mt-1 truncate">
-            <span className="font-semibold text-zinc-800">{post.author.name}</span>
+            <button
+              type="button"
+              onClick={() => onOpenChannel?.(post)}
+              className="font-semibold text-zinc-800 hover:text-[#16A34A] hover:underline cursor-pointer"
+            >
+              {post.author.name}
+            </button>
             {' · '}
             <span>{formatCompactViews(post.viewsCount)}</span>
             {' · '}

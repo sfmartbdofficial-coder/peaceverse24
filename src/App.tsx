@@ -32,6 +32,7 @@ import { YtHomeFeed } from './components/youtube/YtHomeFeed';
 import { YtShortsView } from './components/youtube/YtShortsView';
 import { YtPeaceLiveView } from './components/youtube/YtPeaceLiveView';
 import { YtStudioProfileView, StudioTab } from './components/youtube/YtStudioProfileView';
+import { YtPublicChannelView } from './components/youtube/YtPublicChannelView';
 import { YtUploadModal } from './components/youtube/YtUploadModal';
 import { YtCreateChannelModal } from './components/youtube/YtCreateChannelModal';
 import { YtVideoWatchModal } from './components/youtube/YtVideoWatchModal';
@@ -59,6 +60,8 @@ import { Bell, Loader2, ShieldAlert, Trash2, X } from 'lucide-react';
 import { onAuthStateChanged, updateProfile, User as FirebaseUser } from 'firebase/auth';
 import { GlobalPrayerQiblaView } from './components/global/GlobalPrayerQiblaView';
 import { FbBlogView } from './components/facebook/FbBlogView';
+import { PeaceHubRouterView } from './components/hubs/PeaceHubRouterView';
+import type { HubPageId } from './components/hubs/hubCatalog';
 import { tryAutoGoogleOneTapSignIn } from './lib/googleOneTap';
 import {
   GLOBAL_CITIES,
@@ -147,6 +150,8 @@ import {
   getBlockedCreatorIds,
   toggleBlockedCreatorId,
   subscribeToPeaceLiveRooms,
+  syncChannelToServerDirectory,
+  fetchPublicChannelByHandle,
 } from './lib/firebase';
 import {
   recordLocalSubscriptionMeta,
@@ -187,6 +192,11 @@ import {
   useHistoryBack,
 } from './utils/backNavigation';
 import { applyPageSeo } from './utils/seo';
+import {
+  buildChannelShareUrl,
+  extractHandleFromUrl,
+  normalizeChannelHandle,
+} from './utils/channelHandle';
 
 const VALID_MAIN_TABS: FacebookMainTab[] = [
   'home',
@@ -567,11 +577,28 @@ export default function App() {
   const [showAdminPortal, setShowAdminPortal] = useState(() => checkIsAdmin());
   const [feedPrivacyFilter, setFeedPrivacyFilter] = useState<'all' | 'public' | 'friends' | 'private'>('all');
 
-  // Path-based routing for Landing (/), Login (/login), Signup (/signup), Home (/home), and Standalone Admin (/admin)
+  // Path-based routing for Landing (/), Login (/login), Signup (/signup), Home (/home), Standalone Admin (/admin), and Direct Channel Links (/@handle)
   const [currentPath, setCurrentPath] = useState<string>(() => {
     const p = window.location.pathname || '/';
     if (p === '/index.html' || p === '/login' || p === '/signup') return '/';
     return p;
+  });
+  const [activeChannelHandle, setActiveChannelHandle] = useState<string | null>(() =>
+    extractHandleFromUrl(window.location.pathname, window.location.search)
+  );
+  const [activeHubPage, setActiveHubPage] = useState<HubPageId | null>(null);
+  const [publicChannelData, setPublicChannelData] = useState<{
+    profile: UserProfile | null;
+    posts: PostItem[];
+    subscribersCount: number;
+    loading: boolean;
+    notFound: boolean;
+  }>({
+    profile: null,
+    posts: [],
+    subscribersCount: 0,
+    loading: false,
+    notFound: false,
   });
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
@@ -691,18 +718,33 @@ export default function App() {
       path: currentPath,
       tab: currentTab,
       isAdminView: showAdminPortal,
+      channelTitle:
+        publicChannelData.profile?.channelName || publicChannelData.profile?.name,
+      channelHandle: activeChannelHandle || undefined,
     });
-  }, [currentPath, currentTab, showAdminPortal]);
+  }, [
+    currentPath,
+    currentTab,
+    showAdminPortal,
+    activeChannelHandle,
+    publicChannelData.profile?.channelName,
+    publicChannelData.profile?.name,
+  ]);
 
   // Sync top-level route & tab state whenever popstate fires (Android Hardware Back / Browser Back)
   useEffect(() => {
     return registerRouteSyncHandler((state) => {
       const nextPath = state.pvPath || window.location.pathname || '/';
+      const nextHandle = extractHandleFromUrl(nextPath, window.location.search);
       let pathOrTabChanged = false;
 
       setCurrentPath((prev) => {
         if (prev !== nextPath) pathOrTabChanged = true;
         return nextPath;
+      });
+      setActiveChannelHandle((prev) => {
+        if (prev !== nextHandle) pathOrTabChanged = true;
+        return nextHandle;
       });
 
       if (state.pvTab && VALID_MAIN_TABS.includes(state.pvTab as FacebookMainTab)) {
@@ -1742,7 +1784,9 @@ export default function App() {
     if (newTab !== 'profile') {
       setViewedProfile(null);
     }
-    if (newTab === currentTab && (currentPath === '/home' || currentPath === '/')) return;
+    setActiveHubPage(null);
+    setActiveChannelHandle(null);
+    if (newTab === currentTab && !activeChannelHandle && !activeHubPage && (currentPath === '/home' || currentPath === '/')) return;
 
     const basePath = firebaseUser ? '/home' : '/';
     const targetUrl = newTab === 'home' ? basePath : `${basePath}?tab=${newTab}`;
@@ -2368,11 +2412,20 @@ export default function App() {
 
   // Handle new post created (enforces DOMPurify sanitization + Firestore/Supabase save)
   const handlePostCreated = async (newPost: PostItem) => {
-
     const nowMillis = newPost.createdAtMillis || Date.now();
+    const resolvedAuthorName =
+      newPost.author?.name || effectiveProfile.channelName || effectiveProfile.name || 'Creator';
+    const resolvedAuthorAvatar =
+      newPost.author?.avatar || effectiveProfile.channelAvatar || effectiveProfile.avatar || '/icon-192.png';
     const sanitizedPost: PostItem = {
       ...newPost,
-      authorId: firebaseUser?.uid || newPost.authorId || userProfile.id,
+      authorId: firebaseUser?.uid || effectiveProfile.id || newPost.authorId || userProfile.id,
+      author: {
+        ...newPost.author,
+        name: resolvedAuthorName,
+        avatar: resolvedAuthorAvatar,
+        verified: Boolean(newPost.author?.verified ?? effectiveProfile.verified),
+      },
       createdAtMillis: nowMillis,
       isFreshUpload: true,
       contentBangla: sanitizeInput(newPost.contentBangla || '', POST_MAX_LENGTH),
@@ -2811,49 +2864,70 @@ export default function App() {
     [currentTab, runUserSearch]
   );
 
+  const openPublicChannel = React.useCallback(
+    (input: {
+      handle?: string;
+      id?: string;
+      name?: string;
+      avatar?: string;
+      coverPhoto?: string;
+      bio?: string;
+      verified?: boolean;
+    }) => {
+      const resolvedHandle = normalizeChannelHandle(input.handle, input.name);
+      const targetPath = `/@${encodeURIComponent(resolvedHandle)}`;
+      setSearchQuery('');
+      setViewedProfile(null);
+      setActiveChannelHandle(resolvedHandle);
+
+      if (input.name || input.id) {
+        const channelDisplayName = input.name || `@${resolvedHandle}`;
+        setPublicChannelData({
+          profile: {
+            id: input.id || resolvedHandle,
+            name: channelDisplayName,
+            channelName: channelDisplayName,
+            channelHandle: resolvedHandle,
+            username: resolvedHandle,
+            avatar: input.avatar || '/icon-192.png',
+            channelAvatar: input.avatar || '/icon-192.png',
+            coverPhoto: input.coverPhoto || '',
+            channelBanner: input.coverPhoto || '',
+            bio: input.bio || '',
+            friendsCount: 0,
+            birthDate: '',
+            location: '',
+            verified: Boolean(input.verified),
+            isCreator: true,
+          },
+          posts: [],
+          subscribersCount: 0,
+          loading: true,
+          notFound: false,
+        });
+      }
+
+      pushAppNavigation(targetPath, 'home', targetPath);
+      setCurrentPath(targetPath);
+      setCurrentTab('home');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+
   const openSearchedUserProfile = React.useCallback(
     async (targetUser: SearchedUserProfile) => {
-      const currentUid = firebaseUser?.uid || userProfile.id;
-      if (currentUid && targetUser.id === currentUid) {
-        setViewedProfile(null);
-        setSearchQuery('');
-        navigateToTab('profile');
-        return;
-      }
-      const baseProfile: UserProfile = {
+      openPublicChannel({
+        handle: targetUser.username,
         id: targetUser.id,
         name: targetUser.displayName,
-        username: targetUser.username,
         avatar: targetUser.avatar,
-        coverPhoto:
-          targetUser.coverPhoto ||
-          'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?auto=format&fit=crop&w=1200&q=80',
-        friendsCount: 0,
-        location: targetUser.location || '',
-        birthDate: '',
-        bio: targetUser.bio || '',
+        coverPhoto: targetUser.coverPhoto,
+        bio: targetUser.bio,
         verified: targetUser.verified,
-        isCreator: targetUser.allowFriendRequests === false,
-        contactPrivacy: 'public',
-      };
-      setViewedProfile(baseProfile);
-      setSearchQuery('');
-      navigateToTab('profile');
-      const remote = await fetchUserProfileFromFirestore(targetUser.id);
-      if (remote) {
-        setViewedProfile((prev) =>
-          prev && prev.id === targetUser.id
-            ? {
-                ...prev,
-                ...remote,
-                name: remote.name || targetUser.displayName,
-                avatar: remote.avatar || targetUser.avatar,
-              }
-            : prev
-        );
-      }
+      });
     },
-    [firebaseUser?.uid, userProfile.id]
+    [openPublicChannel]
   );
 
   const handleToggleFriendRequest = React.useCallback(
@@ -2988,12 +3062,14 @@ export default function App() {
   const matchesProfileAuthor = React.useCallback((post: PostItem, profile: UserProfile) => {
     const norm = (s?: string) => (s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
     if (profile.id && post.authorId && post.authorId === profile.id) return true;
-    return norm(post.author?.name) === norm(profile.name);
+    const authorNorm = norm(post.author?.name);
+    if (!authorNorm) return false;
+    return authorNorm === norm(profile.name) || (Boolean(profile.channelName) && authorNorm === norm(profile.channelName));
   }, []);
 
   const userPosts = useMemo(() => {
-    return posts.filter((p) => matchesProfileAuthor(p, userProfile));
-  }, [posts, userProfile, matchesProfileAuthor]);
+    return posts.filter((p) => matchesProfileAuthor(p, effectiveProfile));
+  }, [posts, effectiveProfile, matchesProfileAuthor]);
 
   const pendingFriendRequestsCount = useMemo(() => {
     if (incomingFriendRequests.length > 0) {
@@ -3153,9 +3229,165 @@ export default function App() {
     }
   }, [googleLoginBusy, pendingCreateChannelAfterAuth]);
 
+  // Ensure active creator channel handle is synced in server directory for cross-device /@handle links
+  useEffect(() => {
+    if (!effectiveProfile.isCreator) return;
+    const chName = (effectiveProfile.channelName || effectiveProfile.name || '').trim();
+    if (!chName) return;
+    void syncChannelToServerDirectory(effectiveProfile);
+  }, [
+    effectiveProfile.isCreator,
+    effectiveProfile.id,
+    effectiveProfile.channelName,
+    effectiveProfile.name,
+    effectiveProfile.channelHandle,
+    effectiveProfile.username,
+    effectiveProfile.channelAvatar,
+    effectiveProfile.avatar,
+    effectiveProfile.channelBanner,
+  ]);
+
+  // Resolve public channel page whenever /@handle route is active
+  useEffect(() => {
+    if (!activeChannelHandle) {
+      setPublicChannelData({
+        profile: null,
+        posts: [],
+        subscribersCount: 0,
+        loading: false,
+        notFound: false,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    const cleanTarget = normalizeChannelHandle(activeChannelHandle);
+    const selfHandle = effectiveProfile.isCreator
+      ? normalizeChannelHandle(
+          effectiveProfile.channelHandle || effectiveProfile.username,
+          effectiveProfile.channelName || effectiveProfile.name
+        )
+      : '';
+    const isSelfMatch = Boolean(
+      effectiveProfile.isCreator &&
+        (selfHandle === cleanTarget || (effectiveProfile.id || '').toLowerCase() === cleanTarget)
+    );
+
+    const findLocalPostsForChannel = (prof: UserProfile | null, handleSlug: string): PostItem[] => {
+      const targetNames = new Set(
+        [prof?.channelName, prof?.name].filter(Boolean).map((s) => String(s).trim().toLowerCase())
+      );
+      return youtubeFeedPosts.filter((p) => {
+        if (prof?.id && p.authorId && p.authorId === prof.id) return true;
+        const aName = String(p.author?.name || '').trim();
+        if (aName && targetNames.has(aName.toLowerCase())) return true;
+        const aSlug = normalizeChannelHandle('', aName);
+        if (handleSlug && aSlug === handleSlug) return true;
+        return false;
+      });
+    };
+
+    const initialProf = isSelfMatch ? effectiveProfile : null;
+    const initialLocalPosts = findLocalPostsForChannel(initialProf, cleanTarget);
+    const derivedFallbackProfile: UserProfile | null =
+      initialProf ||
+      (initialLocalPosts.length > 0
+        ? {
+            id: initialLocalPosts[0].authorId || `author-${initialLocalPosts[0].author.name}`,
+            name: initialLocalPosts[0].author.name,
+            channelName: initialLocalPosts[0].author.name,
+            channelHandle: cleanTarget,
+            username: cleanTarget,
+            avatar: initialLocalPosts[0].author.avatar || '/icon-192.png',
+            channelAvatar: initialLocalPosts[0].author.avatar || '/icon-192.png',
+            coverPhoto: '',
+            channelBanner: '',
+            friendsCount: 0,
+            birthDate: '',
+            location: '',
+            verified: Boolean(initialLocalPosts[0].author.verified),
+            isCreator: true,
+          }
+        : null);
+
+    setPublicChannelData((prev) => ({
+      profile: derivedFallbackProfile || prev.profile,
+      posts: initialLocalPosts.length > 0 ? initialLocalPosts : prev.posts,
+      subscribersCount: prev.subscribersCount,
+      loading: !derivedFallbackProfile,
+      notFound: false,
+    }));
+
+    fetchPublicChannelByHandle(cleanTarget)
+      .then((res) => {
+        if (cancelled) return;
+        const resolvedProfile = res?.profile || derivedFallbackProfile;
+        if (!resolvedProfile) {
+          setPublicChannelData({
+            profile: null,
+            posts: [],
+            subscribersCount: 0,
+            loading: false,
+            notFound: true,
+          });
+          return;
+        }
+        const mergedMap = new Map<string, PostItem>();
+        (res?.posts || []).forEach((p) => {
+          if (p?.id) mergedMap.set(p.id, p);
+        });
+        findLocalPostsForChannel(resolvedProfile, cleanTarget).forEach((p) => {
+          if (p?.id && !mergedMap.has(p.id)) mergedMap.set(p.id, p);
+        });
+        const mergedPosts = Array.from(mergedMap.values()).sort(
+          (a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0)
+        );
+        setPublicChannelData({
+          profile: resolvedProfile,
+          posts: mergedPosts,
+          subscribersCount: res?.subscribersCount ?? 0,
+          loading: false,
+          notFound: false,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (derivedFallbackProfile) {
+          setPublicChannelData({
+            profile: derivedFallbackProfile,
+            posts: initialLocalPosts,
+            subscribersCount: 0,
+            loading: false,
+            notFound: false,
+          });
+        } else {
+          setPublicChannelData({
+            profile: null,
+            posts: [],
+            subscribersCount: 0,
+            loading: false,
+            notFound: true,
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChannelHandle, effectiveProfile, youtubeFeedPosts]);
+
   const handleSaveChannelProfile = React.useCallback(
     async (updated: UserProfile) => {
-      const next: UserProfile = { ...updated, isCreator: true };
+      const normalizedHandle = normalizeChannelHandle(
+        updated.channelHandle || updated.username,
+        updated.channelName || updated.name
+      );
+      const next: UserProfile = {
+        ...updated,
+        channelHandle: normalizedHandle,
+        username: normalizedHandle,
+        isCreator: true,
+      };
       setUserProfile(next);
       if (firebaseUser?.uid) {
         try {
@@ -3166,7 +3398,10 @@ export default function App() {
           photoURL: next.avatar,
         }).catch(() => {});
       }
-      await saveUserProfileToFirestore(next);
+      await Promise.allSettled([
+        saveUserProfileToFirestore(next),
+        syncChannelToServerDirectory(next),
+      ]);
     },
     [firebaseUser]
   );
@@ -3212,6 +3447,7 @@ export default function App() {
   useHistoryBack(showBoostModal, () => setShowBoostModal(false), 'yt-boost');
   useHistoryBack(Boolean(reportTarget), () => setReportTarget(null), 'yt-report');
   useHistoryBack(Boolean(shareTarget), () => setShareTarget(null), 'yt-share');
+  useHistoryBack(Boolean(activeHubPage), () => setActiveHubPage(null), 'peace-hub');
 
   // Clean logout handler
   const handleLogout = async () => {
@@ -3774,14 +4010,19 @@ export default function App() {
               setLiveLaunchTick((t) => t + 1);
               navigateToTab('live');
             }}
-            onShareChannel={(prof) =>
+            onShareChannel={(prof) => {
+              const directUrl = buildChannelShareUrl(prof);
+              const handleSlug = normalizeChannelHandle(
+                prof.channelHandle || prof.username,
+                prof.channelName || prof.name
+              );
               setShareTarget({
                 title: prof.channelName || prof.name,
-                text: `Check out @${prof.channelHandle || prof.username || prof.name} on Peaceverse24!`,
-                url: window.location.origin,
+                text: `${prof.channelName || prof.name} (@${handleSlug}) চ্যানেলে সাবস্ক্রাইব করুন এবং ভিডিও দেখুন Peaceverse24-এ!`,
+                url: directUrl,
                 kind: 'channel',
-              })
-            }
+              });
+            }}
             onPromoteChannel={() => openBoostModal(null, false, 'channel')}
             onDeleteChannel={handleDeleteChannel}
             onUploadSoloLive={() => openCreateOrUpload('video')}
@@ -3790,6 +4031,65 @@ export default function App() {
               void installApp(() => setShowInstallModal(true));
             }}
             onLogout={handleLogout}
+          />
+        ) : activeHubPage ? (
+          <PeaceHubRouterView
+            hubId={activeHubPage}
+            currentUserId={firebaseUser?.uid || effectiveProfile.id}
+            currentUserName={effectiveProfile.channelName || effectiveProfile.name}
+            onBack={() => setActiveHubPage(null)}
+            onShareLink={(title, text) =>
+              setShareTarget({
+                title,
+                text,
+                url: window.location.href,
+                kind: 'live',
+              })
+            }
+          />
+        ) : activeChannelHandle ? (
+          /* PUBLIC YOUTUBE-STYLE CHANNEL VIEW FOR DIRECT /@handle SHARE LINKS */
+          <YtPublicChannelView
+            handle={activeChannelHandle}
+            channelProfile={publicChannelData.profile}
+            channelPosts={publicChannelData.posts}
+            initialSubscribersCount={publicChannelData.subscribersCount}
+            isLoading={publicChannelData.loading}
+            notFound={publicChannelData.notFound}
+            isOwnChannel={Boolean(
+              publicChannelData.profile &&
+                ((firebaseUser?.uid && publicChannelData.profile.id === firebaseUser.uid) ||
+                  (effectiveProfile.id && publicChannelData.profile.id === effectiveProfile.id))
+            )}
+            isSubscribed={
+              publicChannelData.profile
+                ? isTargetFollowedLocally(
+                    publicChannelData.profile.id,
+                    publicChannelData.profile.channelName || publicChannelData.profile.name
+                  )
+                : false
+            }
+            followsTick={followsTick}
+            onBackHome={() => navigateToTab('home')}
+            onManageInStudio={() => {
+              setStudioTab('videos');
+              navigateToTab('profile');
+            }}
+            onWatchVideo={handleWatchVideoOrShort}
+            onToggleSubscribe={handleToggleSubscribeCreator}
+            onShareChannel={(prof) => {
+              const directUrl = buildChannelShareUrl(prof);
+              const handleSlug = normalizeChannelHandle(
+                prof.channelHandle || prof.username,
+                prof.channelName || prof.name
+              );
+              setShareTarget({
+                title: prof.channelName || prof.name,
+                text: `${prof.channelName || prof.name} (@${handleSlug}) চ্যানেলে সাবস্ক্রাইব করুন এবং ভিডিও দেখুন Peaceverse24-এ!`,
+                url: directUrl,
+                kind: 'channel',
+              });
+            }}
           />
         ) : (
           /* HOME TAB: Public YouTube-Style Video Feed + Peace Shorts Shelf + Live Discovery */
@@ -3805,6 +4105,18 @@ export default function App() {
             isSearching={isSearchingUsers}
             blockedCreatorIds={blockedCreatorIds}
             onOpenUserProfile={openSearchedUserProfile}
+            onOpenChannel={(post) =>
+              openPublicChannel({
+                handle:
+                  effectiveProfile.isCreator && matchesProfileAuthor(post, effectiveProfile)
+                    ? effectiveProfile.channelHandle || effectiveProfile.username
+                    : undefined,
+                id: post.authorId,
+                name: post.author.name,
+                avatar: post.author.avatar,
+                verified: post.author.verified,
+              })
+            }
             onClearSearch={() => setSearchQuery('')}
             followsTick={followsTick}
             onToggleSubscribe={handleToggleSubscribeCreator}
@@ -3845,6 +4157,10 @@ export default function App() {
             }}
             boostCampaigns={activeBoostCampaigns}
             onOpenBoost={(p) => openBoostModal(p || null, false)}
+            onOpenHubPage={(hubId) => {
+              setActiveHubPage(hubId);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
       </main>
@@ -4009,6 +4325,18 @@ export default function App() {
         }}
         boostCampaigns={activeBoostCampaigns}
         onOpenBoost={(p) => openBoostModal(p || null, false)}
+        onOpenChannel={(post) =>
+          openPublicChannel({
+            handle:
+              effectiveProfile.isCreator && matchesProfileAuthor(post, effectiveProfile)
+                ? effectiveProfile.channelHandle || effectiveProfile.username
+                : undefined,
+            id: post.authorId,
+            name: post.author.name,
+            avatar: post.author.avatar,
+            verified: post.author.verified,
+          })
+        }
       />
 
       {/* 5.5 Delete Video Confirmation Dialog */}

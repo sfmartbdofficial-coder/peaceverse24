@@ -22,6 +22,7 @@ import {
 import { BackgroundMusicTrack, PeaceLiveType, PostItem, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
 import { sanitizeInput } from '../../utils/security';
+import { normalizeChannelHandle } from '../../utils/channelHandle';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 import { YtJamendoMusicModal } from './YtJamendoMusicModal';
 
@@ -96,6 +97,8 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
   const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string>('');
   const [stockThumbUrl, setStockThumbUrl] = useState<string>('');
   const [stockThumbMeta, setStockThumbMeta] = useState<{ author: string; tags: string } | null>(null);
+  const [stockVideoUrl, setStockVideoUrl] = useState<string>('');
+  const [stockVideoMeta, setStockVideoMeta] = useState<{ author: string; tags: string; thumbnailUrl?: string } | null>(null);
   const [showStockLibrary, setShowStockLibrary] = useState(false);
   const [showMusicPicker, setShowMusicPicker] = useState(false);
   const [selectedMusic, setSelectedMusic] = useState<BackgroundMusicTrack | null>(null);
@@ -152,9 +155,11 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
     }
 
     if (isImage) {
-      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      if (videoPreviewUrl && videoPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(videoPreviewUrl);
       setMediaKind('image');
       setVideoFile(file);
+      setStockVideoUrl('');
+      setStockVideoMeta(null);
       setVideoDurationSec(0);
       setVideoPreviewUrl(URL.createObjectURL(file));
       if (!title.trim()) {
@@ -177,9 +182,11 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         `ভিডিওটি ${formatSeconds(dur)} (3m+) — স্বয়ংক্রিয়ভাবে Long Video হিসেবে সেট করা হয়েছে।`
       );
     }
-    if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    if (videoPreviewUrl && videoPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(videoPreviewUrl);
     setMediaKind('video');
     setVideoFile(file);
+    setStockVideoUrl('');
+    setStockVideoMeta(null);
     setVideoDurationSec(dur);
     setVideoPreviewUrl(URL.createObjectURL(file));
     if (!title.trim()) {
@@ -217,8 +224,8 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    if (!videoFile) {
-      setErrorMsg('Please select a video or photo to upload.');
+    if (!videoFile && !stockVideoUrl) {
+      setErrorMsg('Please select a video/photo or pick a Stock Library video.');
       return;
     }
     const cleanTitle = sanitizeInput(title.trim(), 140);
@@ -229,19 +236,26 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
 
     setUploading(true);
     setProgress(5);
+    const activeCreatorId =
+      userProfile.id || userProfile.channelHandle || userProfile.channelName || userProfile.name;
     try {
-      const uploadedVideoUrl = await uploadMediaFile(videoFile, {
-        mimeType: videoFile.type || 'video/mp4',
-        fileName: cleanTitle,
-        onProgress: (pct: number) =>
-          setProgress(Math.min(90, Math.max(5, Math.round(pct * 0.9)))),
-      });
+      const uploadedVideoUrl = videoFile
+        ? await uploadMediaFile(videoFile, {
+            mimeType: videoFile.type || 'video/mp4',
+            fileName: cleanTitle,
+            creatorId: activeCreatorId,
+            onProgress: (pct: number) =>
+              setProgress(Math.min(90, Math.max(5, Math.round(pct * 0.9)))),
+          })
+        : stockVideoUrl;
 
-      let uploadedThumbUrl: string | undefined = stockThumbUrl || undefined;
+      let uploadedThumbUrl: string | undefined =
+        stockThumbUrl || stockVideoMeta?.thumbnailUrl || undefined;
       if (thumbFile) {
         uploadedThumbUrl = await uploadMediaFile(thumbFile, {
           mimeType: thumbFile.type || 'image/jpeg',
           fileName: `${cleanTitle}-thumb`,
+          creatorId: activeCreatorId,
         });
       }
 
@@ -254,7 +268,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         .slice(0, 8);
 
       const finalIsShort =
-        mediaKind === 'video'
+        stockVideoUrl
+          ? isShortMode
+          : mediaKind === 'video'
           ? videoDurationSec > 0
             ? videoDurationSec <= 180
             : isShortMode
@@ -320,6 +336,8 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
       setDescription('');
       setVisibility(userProfile.defaultVideoPrivacy === 'private' ? 'private' : 'public');
       setVideoFile(null);
+      setStockVideoUrl('');
+      setStockVideoMeta(null);
       setMediaKind('video');
       setVideoPreviewUrl('');
       setThumbFile(null);
@@ -460,6 +478,26 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
           <div className="flex-1 overflow-y-auto p-4 sm:p-5">
             <div className="flex flex-col md:flex-row gap-4 sm:gap-5 items-start">
               <form onSubmit={handlePublish} className="w-full flex-1 space-y-4">
+                {/* Active Logged-In Channel Destination */}
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5">
+                  <img
+                    src={userProfile.channelAvatar || userProfile.avatar || '/icon-192.png'}
+                    alt={userProfile.channelName || userProfile.name}
+                    className="w-8 h-8 rounded-full object-cover border border-emerald-300 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-extrabold text-zinc-950 truncate">
+                      {userProfile.channelName || userProfile.name}
+                      <span className="ml-1.5 text-[11px] font-bold text-[#16A34A]">
+                        @{normalizeChannelHandle(userProfile.channelHandle || userProfile.username, userProfile.channelName || userProfile.name)}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-zinc-600 truncate">
+                      আপলোড করলে অটোমেটিক আপনার এই চ্যানেলেই পাবলিশ হবে
+                    </p>
+                  </div>
+                </div>
+
                 {errorMsg && (
                   <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-[#DC2626] text-xs font-bold flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -482,9 +520,9 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                     disabled={uploading}
                     className="hidden"
                   />
-                  {videoFile ? (
+                  {videoFile || stockVideoUrl ? (
                     <div className="space-y-2">
-                      {mediaKind === 'image' ? (
+                      {mediaKind === 'image' && !stockVideoUrl ? (
                         <img
                           src={videoPreviewUrl}
                           alt="Selected photo preview"
@@ -492,15 +530,21 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                         />
                       ) : (
                         <video
-                          src={videoPreviewUrl}
+                          src={videoPreviewUrl || stockVideoUrl}
                           controls
+                          loop
+                          playsInline
                           className="w-full max-h-44 rounded-xl bg-black mx-auto"
                         />
                       )}
                       <p className="text-xs font-bold text-[#16A34A] flex items-center justify-center gap-1">
                         <CheckCircle2 className="w-4 h-4" />
-                        <span className="truncate max-w-[260px]">{videoFile.name}</span>
-                        {mediaKind === 'video' && videoDurationSec > 0 && (
+                        <span className="truncate max-w-[260px]">
+                          {videoFile
+                            ? videoFile.name
+                            : `Stock Video (${stockVideoMeta?.author || 'Pexels'})`}
+                        </span>
+                        {(mediaKind === 'video' || stockVideoUrl) && videoDurationSec > 0 && (
                           <span>({formatSeconds(videoDurationSec)})</span>
                         )}
                       </p>
@@ -780,10 +824,40 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
                 </div>
 
                 <p className="text-[11px] text-zinc-300 leading-relaxed">
-                  Browse free Halal Islamic backgrounds, mosque visuals, Quran &amp; nature thumbnails.
+                  Browse free Halal Islamic photos &amp; background videos (mosque, quran, nature, kaaba) from Pexels.
                 </p>
 
-                {stockThumbUrl && (
+                {stockVideoUrl && (
+                  <div className="rounded-xl overflow-hidden border border-emerald-400/40 bg-black/50">
+                    <video
+                      src={stockVideoUrl}
+                      poster={stockVideoMeta?.thumbnailUrl || undefined}
+                      controls
+                      muted
+                      loop
+                      playsInline
+                      className="w-full aspect-video object-cover"
+                    />
+                    <div className="px-2 py-1 flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-bold text-emerald-300 truncate">
+                        ✓ Background Video Ready
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStockVideoUrl('');
+                          setStockVideoMeta(null);
+                          if (!videoFile) setVideoPreviewUrl('');
+                        }}
+                        className="text-zinc-400 hover:text-white font-bold cursor-pointer shrink-0"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {stockThumbUrl && !stockVideoUrl && (
                   <div className="rounded-xl overflow-hidden border border-emerald-400/40 bg-black/40">
                     <img
                       src={stockThumbUrl}
@@ -814,12 +888,37 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
       <YtStockLibraryPanel
         isOpen={showStockLibrary}
         selectedImageUrl={stockThumbUrl}
+        selectedVideoUrl={stockVideoUrl}
         onClose={() => setShowStockLibrary(false)}
         onSelectImage={(img) => {
           setThumbFile(null);
           setThumbPreviewUrl('');
           setStockThumbUrl(img.url);
           setStockThumbMeta({ author: img.author, tags: img.tags });
+        }}
+        onSelectVideo={(vid) => {
+          if (videoPreviewUrl && videoPreviewUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(videoPreviewUrl);
+          }
+          setVideoFile(null);
+          setMediaKind('video');
+          setStockVideoUrl(vid.url);
+          setStockVideoMeta({
+            author: vid.author,
+            tags: vid.tags,
+            thumbnailUrl: vid.thumbnailUrl,
+          });
+          setVideoPreviewUrl(vid.url);
+          setVideoDurationSec(vid.durationSeconds || 15);
+          if (!thumbFile && !stockThumbUrl && vid.thumbnailUrl) {
+            setStockThumbUrl(vid.thumbnailUrl);
+            setStockThumbMeta({ author: vid.author, tags: vid.tags });
+          }
+          if (!title.trim() && vid.tags) {
+            setTitle(vid.tags.slice(0, 90));
+          }
+          setErrorMsg(null);
+          setInfoMsg('Pexels থেকে ব্যাকগ্রাউন্ড ভিডিও যুক্ত হয়েছে। এখন মিউজিক বা টাইটেল দিয়ে পাবলিশ করতে পারেন।');
         }}
       />
 

@@ -62,6 +62,7 @@ interface YtVideoWatchModalProps {
   boostCampaigns?: BoostCampaignRecord[];
   onOpenBoost?: (post?: PostItem | null) => void;
   followsTick?: number;
+  onOpenChannel?: (post: PostItem) => void;
 }
 
 function formatCompactCount(num?: number): string {
@@ -248,6 +249,7 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
   boostCampaigns = [],
   onOpenBoost,
   followsTick = 0,
+  onOpenChannel,
 }) => {
   const [bgMusicMuted, setBgMusicMuted] = useState(false);
   const [bgMusicPlaying, setBgMusicPlaying] = useState(false);
@@ -601,21 +603,28 @@ export const YtVideoWatchModal: React.FC<YtVideoWatchModalProps> = ({
 
             {/* 2. Channel Row (YouTube Exact Layout: Avatar + Channel Name + Black Subscribe Pill) */}
             <div className="flex items-center justify-between gap-2.5 pt-0.5">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenChannel?.(post);
+                }}
+                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+              >
                 <WatchAvatar
                   avatar={post.author.avatar}
                   name={post.author.name}
                   sizeClass="w-9 h-9"
                 />
                 <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-zinc-950 truncate">
+                  <p className="text-sm font-extrabold text-zinc-950 truncate group-hover:text-[#16A34A] group-hover:underline">
                     {post.author.name}
                   </p>
                   <p className="text-[11px] text-zinc-500 truncate">
                     {formatCompactCount(liveSubscribersCount)} subscribers
                   </p>
                 </div>
-              </div>
+              </button>
 
               <div className="flex items-center gap-1.5 relative shrink-0">
                 <button

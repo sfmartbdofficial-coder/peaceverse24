@@ -27,6 +27,7 @@ import { ChannelTypeId, UserProfile } from '../../types';
 import { uploadMediaFile } from '../../lib/mediaStorage';
 import { sanitizeInput } from '../../utils/security';
 import { CHANNEL_TYPE_OPTIONS, getChannelTypeOption } from '../../utils/channelTypes';
+import { normalizeChannelHandle } from '../../utils/channelHandle';
 
 interface YtCreateChannelModalProps {
   isOpen: boolean;
@@ -38,11 +39,7 @@ interface YtCreateChannelModalProps {
 }
 
 function toSafeHandle(raw: string, fallbackName: string): string {
-  const cleaned = (raw || fallbackName || 'peacechannel')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '')
-    .slice(0, 24);
-  return cleaned || 'peacechannel';
+  return normalizeChannelHandle(raw, fallbackName);
 }
 
 async function hashChannelPassword(raw: string): Promise<string> {

@@ -78,6 +78,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { sanitizeInput } from '../../utils/security';
 import { CHANNEL_TYPE_OPTIONS, getChannelTypeOption } from '../../utils/channelTypes';
 import { isShortDurationPost } from '../../utils/videoDuration';
+import { normalizeChannelHandle } from '../../utils/channelHandle';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 import { YtJamendoMusicModal } from './YtJamendoMusicModal';
 
@@ -163,11 +164,7 @@ function formatSec(sec: number): string {
 }
 
 function buildHandle(raw?: string, fallbackName?: string): string {
-  const base = (raw || fallbackName || 'peacechannel')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '')
-    .slice(0, 24);
-  return base || 'peacechannel';
+  return normalizeChannelHandle(raw, fallbackName);
 }
 
 function estimatePostWatchHours(post: PostItem): number {
@@ -373,6 +370,12 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
   const [showMusicModal, setShowMusicModal] = useState(false);
   const [musicVolume, setMusicVolume] = useState(70);
   const [pickedAudioTrack, setPickedAudioTrack] = useState<BackgroundMusicTrack | null>(null);
+  const [pickedStockVideo, setPickedStockVideo] = useState<{
+    url: string;
+    thumbnailUrl?: string;
+    author: string;
+    tags: string;
+  } | null>(null);
   const [showStockModal, setShowStockModal] = useState(false);
   const [stockTargetMode, setStockTargetMode] = useState<'audio_tab' | 'video_editor'>('audio_tab');
 
@@ -3362,13 +3365,29 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
                     </span>
                     <div>
                       <h2 className="text-sm font-extrabold text-neutral-950">
-                        Halal Stock Thumbnails
+                        Halal Stock Photos &amp; Videos
                       </h2>
                       <p className="text-xs text-neutral-500">
-                        Mosque, Quran, nature &amp; peaceful visuals
+                        Islamic background, mosque, quran, nature &amp; kaaba visuals via Pexels
                       </p>
                     </div>
                   </div>
+                  {pickedStockVideo && (
+                    <div className="rounded-lg overflow-hidden border border-neutral-200 bg-black">
+                      <video
+                        src={pickedStockVideo.url}
+                        poster={pickedStockVideo.thumbnailUrl}
+                        controls
+                        muted
+                        loop
+                        playsInline
+                        className="w-full max-h-40 object-cover"
+                      />
+                      <p className="px-2.5 py-1.5 bg-neutral-50 text-[11px] font-bold text-neutral-800 truncate">
+                        Selected Video: {pickedStockVideo.tags} · {pickedStockVideo.author}
+                      </p>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -3977,6 +3996,7 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
       <YtStockLibraryPanel
         isOpen={showStockModal}
         selectedImageUrl={editThumbUrl}
+        selectedVideoUrl={pickedStockVideo?.url}
         onClose={() => setShowStockModal(false)}
         onSelectImage={(img) => {
           if (stockTargetMode === 'video_editor') {
@@ -3985,6 +4005,19 @@ export const PeaceStudioWorkspace: React.FC<PeaceStudioWorkspaceProps> = ({
           } else {
             showToast(`Stock image selected (${img.author})`);
           }
+        }}
+        onSelectVideo={(vid) => {
+          setPickedStockVideo({
+            url: vid.url,
+            thumbnailUrl: vid.thumbnailUrl,
+            author: vid.author,
+            tags: vid.tags,
+          });
+          if (stockTargetMode === 'video_editor' && vid.thumbnailUrl) {
+            setEditThumbFile(null);
+            setEditThumbUrl(vid.thumbnailUrl);
+          }
+          showToast(`Background video selected (${vid.author})`);
         }}
       />
     </div>

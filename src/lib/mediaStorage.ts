@@ -14,6 +14,7 @@ import { RefObject, useEffect, useState } from 'react';
 import { auth, db } from './firebase';
 import { isSupabaseConfigured, supabase } from './supabase';
 import { compressDataUrlUnderLimit } from '../utils/imageCompress';
+import { normalizeChannelHandle } from '../utils/channelHandle';
 
 // Bunny Stream enabled for video uploads (up to 2GB / 2h+). Set true only to restrict to Firebase Storage Test Mode.
 export const VIDEO_TEST_MODE_FIREBASE_STORAGE_ONLY = false;
@@ -693,17 +694,48 @@ async function tryUploadToBunnyStreamTus(
   return playbackUrl ? { url: playbackUrl, status: 200 } : { url: null };
 }
 
-function getLocalCreatorHeaderId(): string {
+function readLocalChannelSessionProfile(): Record<string, any> | null {
   try {
     const raw = localStorage.getItem('qalby_user_profile');
     if (raw) {
       const parsed = JSON.parse(raw);
-      const cand = String(parsed?.channelHandle || parsed?.username || parsed?.id || parsed?.channelName || '')
-        .replace(/[^a-zA-Z0-9_-]/g, '')
-        .slice(0, 60);
-      if (cand) return cand;
+      if (parsed && typeof parsed === 'object') return parsed;
     }
   } catch {}
+  return null;
+}
+
+function hasActiveChannelSession(explicitCreatorId?: string): boolean {
+  if (auth.currentUser) return true;
+  if (explicitCreatorId && explicitCreatorId.trim()) return true;
+  const parsed = readLocalChannelSessionProfile();
+  if (!parsed) return false;
+  if (parsed.isCreator === true) return true;
+  if (typeof parsed.channelName === 'string' && parsed.channelName.trim()) return true;
+  if (typeof parsed.email === 'string' && parsed.email.trim()) return true;
+  const name = typeof parsed.name === 'string' ? parsed.name.trim().toLowerCase() : '';
+  return Boolean(name && name !== 'guest' && name !== 'user' && name !== 'peaceverse guest');
+}
+
+function getLocalCreatorHeaderId(explicitCreatorId?: string): string {
+  const fromArg = String(explicitCreatorId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 60);
+  if (fromArg) return fromArg;
+
+  const parsed = readLocalChannelSessionProfile();
+  if (parsed) {
+    const directCand = String(parsed?.channelHandle || parsed?.username || parsed?.id || '')
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 60);
+    if (directCand) return directCand;
+    const rawName = String(parsed?.channelName || parsed?.name || '').trim();
+    if (rawName) {
+      const slug = normalizeChannelHandle('', rawName).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60);
+      if (slug) return slug;
+    }
+  }
   return 'channel_creator';
 }
 
@@ -714,10 +746,11 @@ async function tryUploadToExpressServer(
   mimeType: string,
   initialIdToken: string,
   onProgress?: (pct: number) => void,
-  caps?: MediaServerCapabilities | null
+  caps?: MediaServerCapabilities | null,
+  explicitCreatorId?: string
 ): Promise<BackendStorageResult> {
   let activeToken = initialIdToken;
-  const creatorHeaderId = getLocalCreatorHeaderId();
+  const creatorHeaderId = getLocalCreatorHeaderId(explicitCreatorId);
   const safeMime = mimeType || (ext === 'mp4' ? 'video/mp4' : 'image/jpeg');
 
   try {
@@ -979,6 +1012,7 @@ export async function uploadMediaFile(
   options?: {
     mimeType?: string;
     fileName?: string;
+    creatorId?: string;
     onProgress?: (pct: number) => void;
   }
 ): Promise<string> {
@@ -986,6 +1020,7 @@ export async function uploadMediaFile(
     await auth.authStateReady().catch(() => {});
   }
   const user = auth.currentUser;
+  const isLoggedChannel = hasActiveChannelSession(options?.creatorId);
   const mimeType =
     options?.mimeType ||
     fileOrBlob.type ||
@@ -1112,16 +1147,23 @@ export async function uploadMediaFile(
           'Bunny Storage দিয়ে একবারে সর্বোচ্চ ৯০ MB পর্যন্ত আপলোড করা যায়। বড় (২ ঘণ্টা/২ GB) ভিডিওর জন্য Bunny Stream অথবা Cloudflare R2 চালু করুন।',
       };
     }
-  } else {
-    serverResult = await tryUploadToExpressServer(
+  }
+
+  // Always try Express server streaming (/api/media/upload or /api/media/upload-chunk) if Bunny wasn't used or failed
+  if (!serverResult.url) {
+    const expressFallback = await tryUploadToExpressServer(
       fileOrBlob,
       mediaId,
       ext,
       mimeType,
       idToken,
       reportProgress,
-      caps
+      caps,
+      options?.creatorId
     );
+    if (expressFallback.url || !serverResult.errorMessage) {
+      serverResult = expressFallback;
+    }
   }
 
   if (serverResult.url) {
@@ -1197,10 +1239,10 @@ export async function uploadMediaFile(
     });
   }
 
-  if (!user) {
+  if (!isLoggedChannel) {
     throw new Error('ভিডিও আপলোড করতে অনুগ্রহ করে আগে আপনার অ্যাকাউন্টে লগইন করুন।');
   }
-  if (serverResult.status === 401) {
+  if (serverResult.status === 401 && !isLoggedChannel) {
     throw new Error('লগইন সেশন রিফ্রেশ করা যায়নি। অনুগ্রহ করে আবার লগইন করে চেষ্টা করুন।');
   }
   if (serverResult.status === 413) {

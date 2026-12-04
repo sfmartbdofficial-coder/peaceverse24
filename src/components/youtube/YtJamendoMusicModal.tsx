@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   Check,
   Loader2,
   Music,
@@ -31,6 +30,7 @@ interface JamendoTrackItem {
   duration: string;
   durationSeconds?: number;
   audioUrl: string;
+  fallbackAudioUrl?: string;
   imageUrl?: string;
   licenseUrl?: string;
   isIslamic?: boolean;
@@ -92,6 +92,51 @@ function formatAudioSec(sec: number): string {
   return `${m}:${rem < 10 ? '0' : ''}${rem}`;
 }
 
+function toSecureAudioUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let clean = raw.trim();
+  if (!clean) return '';
+  if (clean.startsWith('http://')) clean = `https://${clean.slice(7)}`;
+  if (!clean.startsWith('https://')) return '';
+  return clean;
+}
+
+function probeSingleAudioUrl(url: string, timeoutMs = 4500): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!url || typeof Audio === 'undefined') {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const probe = new Audio();
+    probe.preload = 'metadata';
+    probe.muted = true;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      probe.onloadedmetadata = null;
+      probe.oncanplay = null;
+      probe.onerror = null;
+      try {
+        probe.src = '';
+      } catch {}
+      resolve(ok);
+    };
+
+    const timer = window.setTimeout(() => {
+      // Do not falsely discard a slow-to-buffer CDN stream if it did not error
+      finish(true);
+    }, timeoutMs);
+
+    probe.onloadedmetadata = () => finish(true);
+    probe.oncanplay = () => finish(true);
+    probe.onerror = () => finish(false);
+    probe.src = url;
+  });
+}
+
 export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
   isOpen,
   selectedTrack,
@@ -104,32 +149,60 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
   const [activeCategory, setActiveCategory] = useState('All');
   const [islamicOnly, setIslamicOnly] = useState(false);
   const [tracks, setTracks] = useState<JamendoTrackItem[]>([]);
+  const [unplayableIds, setUnplayableIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState(0);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unavailableMsg, setUnavailableMsg] = useState<string | null>(null);
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fetchSeqRef = useRef(0);
+  const probeSeqRef = useRef(0);
+  const playSessionSeqRef = useRef(0);
   const latestQueryRef = useRef('');
   latestQueryRef.current = query;
 
+  const tracksRef = useRef<JamendoTrackItem[]>([]);
+  tracksRef.current = tracks;
+
+  const unplayableIdsRef = useRef<Set<string>>(new Set());
+  unplayableIdsRef.current = unplayableIds;
+
+  const markTrackUnplayable = useCallback((trackId: string) => {
+    if (!trackId) return;
+    if (!unplayableIdsRef.current.has(trackId)) {
+      const next = new Set(unplayableIdsRef.current);
+      next.add(trackId);
+      unplayableIdsRef.current = next;
+      setUnplayableIds(next);
+    }
+  }, []);
+
+  const visibleTracks = useMemo(
+    () => tracks.filter((t) => !unplayableIds.has(t.id)),
+    [tracks, unplayableIds]
+  );
+
   const stopPreviewAudio = useCallback(() => {
+    playSessionSeqRef.current += 1;
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
       audioRef.current.src = '';
-      audioRef.current = null;
     }
     setPlayingTrackId(null);
   }, []);
 
   useEffect(() => {
     if (!isOpen) {
+      probeSeqRef.current += 1;
       stopPreviewAudio();
     }
     return () => {
+      probeSeqRef.current += 1;
       stopPreviewAudio();
     };
   }, [isOpen, stopPreviewAudio]);
@@ -139,6 +212,43 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
       audioRef.current.volume = Math.max(0, Math.min(1, volume / 100));
     }
   }, [volume]);
+
+  // Silently probe loaded tracks and hide any unplayable streams from the list
+  const runSilentTrackProbes = useCallback(
+    async (items: JamendoTrackItem[]) => {
+      const probeSeq = ++probeSeqRef.current;
+      const queue = items.filter((item) => !unplayableIdsRef.current.has(item.id));
+      const CONCURRENCY = 5;
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < queue.length) {
+          if (probeSeq !== probeSeqRef.current) return;
+          const item = queue[cursor++];
+          if (!item) break;
+          const primaryOk = await probeSingleAudioUrl(item.audioUrl);
+          if (probeSeq !== probeSeqRef.current) return;
+          if (primaryOk) continue;
+
+          if (item.fallbackAudioUrl) {
+            const fallbackOk = await probeSingleAudioUrl(item.fallbackAudioUrl);
+            if (probeSeq !== probeSeqRef.current) return;
+            if (fallbackOk) {
+              setTracks((prev) =>
+                prev.map((t) => (t.id === item.id ? { ...t, audioUrl: item.fallbackAudioUrl! } : t))
+              );
+              continue;
+            }
+          }
+
+          markTrackUnplayable(item.id);
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker()));
+    },
+    [markTrackUnplayable]
+  );
 
   const fetchJamendoMusic = useCallback(
     async (
@@ -153,10 +263,10 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
       if (append) {
         setLoadingMore(true);
       } else {
+        probeSeqRef.current += 1;
         setLoading(true);
       }
-      setErrorMsg(null);
-      setPreviewError(null);
+      setUnavailableMsg(null);
 
       try {
         const qs = new URLSearchParams();
@@ -246,8 +356,10 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
             if (seq !== fetchSeqRef.current) return;
 
             const normalized: JamendoTrackItem[] = rawList
-              .filter((item: any) => Boolean(item?.audio))
               .map((item: any) => {
+                const primaryAudio = toSecureAudioUrl(item?.audio || item?.audiodownload);
+                if (!primaryAudio) return null;
+                const fallbackDl = item?.audiodownload_allowed ? toSecureAudioUrl(item?.audiodownload) : '';
                 const durSec = Number(item.duration) || 120;
                 const genres = Array.isArray(item.musicinfo?.tags?.genres)
                   ? item.musicinfo.tags.genres
@@ -267,14 +379,16 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
                   tags: tagStr,
                   duration: formatAudioSec(durSec),
                   durationSeconds: durSec,
-                  audioUrl: String(item.audio),
-                  imageUrl: item.album_image || item.image || undefined,
-                  licenseUrl: item.license_ccurl || undefined,
+                  audioUrl: primaryAudio,
+                  fallbackAudioUrl: fallbackDl && fallbackDl !== primaryAudio ? fallbackDl : undefined,
+                  imageUrl: toSecureAudioUrl(item.album_image || item.image) || undefined,
+                  licenseUrl: toSecureAudioUrl(item.license_ccurl) || undefined,
                   isIslamic: isIsl,
                   copyrightSafe: true,
                   source: 'Jamendo Music',
                 };
-              });
+              })
+              .filter(Boolean) as JamendoTrackItem[];
 
             setTracks((prev) => {
               if (!append) return normalized;
@@ -283,24 +397,32 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
             });
             setHasMore(rawList.length >= PAGE_LIMIT);
             setNextOffset(offset + rawList.length);
+            void runSilentTrackProbes(normalized);
             return;
           }
         }
 
         if (!res.ok || !data?.ok) {
           if (data?.code === 'JAMENDO_NOT_CONFIGURED') {
-            setErrorMsg(
-              'JAMENDO_CLIENT_ID সেট করা নেই। Cloudflare / Server Environment Variables-এ devportal.jamendo.com থেকে পাওয়া Client ID (JAMENDO_CLIENT_ID বা VITE_JAMENDO_CLIENT_ID) যোগ করুন।'
+            setUnavailableMsg(
+              'JAMENDO_CLIENT_ID সেট করা নেই। Cloudflare / Server Environment Variables-এ devportal.jamendo.com থেকে পাওয়া Client ID যোগ করুন।'
             );
           } else {
-            setErrorMsg(data?.error || 'Could not load music from Jamendo.');
+            setUnavailableMsg(data?.error || 'Could not load music from Jamendo.');
           }
           if (!append) setTracks([]);
           setHasMore(false);
           return;
         }
 
-        const incoming: JamendoTrackItem[] = Array.isArray(data.tracks) ? data.tracks : [];
+        const incoming: JamendoTrackItem[] = (Array.isArray(data.tracks) ? data.tracks : [])
+          .map((t: JamendoTrackItem) => ({
+            ...t,
+            audioUrl: toSecureAudioUrl(t.audioUrl),
+            fallbackAudioUrl: t.fallbackAudioUrl ? toSecureAudioUrl(t.fallbackAudioUrl) : undefined,
+          }))
+          .filter((t: JamendoTrackItem) => Boolean(t.audioUrl));
+
         setTracks((prev) => {
           if (!append) return incoming;
           const seen = new Set(prev.map((t) => t.id));
@@ -308,9 +430,10 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
         });
         setHasMore(Boolean(data.hasMore));
         setNextOffset(Number(data.nextOffset) || offset + incoming.length);
+        void runSilentTrackProbes(incoming);
       } catch (err: any) {
         if (seq !== fetchSeqRef.current) return;
-        setErrorMsg(err?.message || 'Network error while fetching Jamendo Music.');
+        setUnavailableMsg(err?.message || 'Could not load Jamendo Music right now.');
         if (!append) setTracks([]);
         setHasMore(false);
       } finally {
@@ -320,7 +443,7 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
         }
       }
     },
-    []
+    [runSilentTrackProbes]
   );
 
   // Fetch when modal opens, category changes, or islamicOnly toggles
@@ -349,31 +472,103 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleTogglePlay = (track: JamendoTrackItem) => {
-    setPreviewError(null);
-    if (playingTrackId === track.id) {
+  const findNextPlayableTrack = (afterTrackId: string, triedIds: Set<string>): JamendoTrackItem | null => {
+    const list = tracksRef.current;
+    if (list.length === 0) return null;
+    const startIdx = list.findIndex((t) => t.id === afterTrackId);
+    for (let offset = 1; offset <= list.length; offset++) {
+      const idx = ((startIdx >= 0 ? startIdx : -1) + offset) % list.length;
+      const candidate = list[idx];
+      if (!candidate) continue;
+      if (triedIds.has(candidate.id) || unplayableIdsRef.current.has(candidate.id)) continue;
+      return candidate;
+    }
+    return null;
+  };
+
+  const playTrackWithSilentSkip = (
+    targetTrack: JamendoTrackItem,
+    triedIds: Set<string>,
+    sessionSeq: number,
+    useFallbackUrl = false
+  ) => {
+    if (sessionSeq !== playSessionSeqRef.current) return;
+    if (triedIds.size > 15) {
       stopPreviewAudio();
       return;
     }
 
-    stopPreviewAudio();
-    try {
-      const audio = new Audio(track.audioUrl);
-      audio.volume = Math.max(0, Math.min(1, volume / 100));
-      audio.onended = () => setPlayingTrackId(null);
-      audio.onerror = () => {
-        setPreviewError(`Unable to play preview for "${track.title}".`);
-        setPlayingTrackId(null);
-      };
-      audioRef.current = audio;
-      setPlayingTrackId(track.id);
-      audio.play().catch(() => {
-        setPreviewError('Audio preview blocked by browser; tap Play again.');
-        setPlayingTrackId(null);
-      });
-    } catch {
-      setPreviewError('Failed to start audio preview.');
+    const srcToPlay =
+      useFallbackUrl && targetTrack.fallbackAudioUrl
+        ? targetTrack.fallbackAudioUrl
+        : targetTrack.audioUrl;
+
+    if (!srcToPlay) {
+      triedIds.add(targetTrack.id);
+      markTrackUnplayable(targetTrack.id);
+      const next = findNextPlayableTrack(targetTrack.id, triedIds);
+      if (next) {
+        playTrackWithSilentSkip(next, triedIds, sessionSeq, false);
+      } else {
+        stopPreviewAudio();
+      }
+      return;
     }
+
+    // Reuse a single unlocked Audio instance across skips so mobile/desktop browsers never block auto-advance
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+    }
+    const audio = audioRef.current;
+    audio.volume = Math.max(0, Math.min(1, volume / 100));
+
+    const handleFailure = () => {
+      if (sessionSeq !== playSessionSeqRef.current) return;
+      if (!useFallbackUrl && targetTrack.fallbackAudioUrl) {
+        playTrackWithSilentSkip(targetTrack, triedIds, sessionSeq, true);
+        return;
+      }
+      triedIds.add(targetTrack.id);
+      markTrackUnplayable(targetTrack.id);
+      const next = findNextPlayableTrack(targetTrack.id, triedIds);
+      if (next) {
+        playTrackWithSilentSkip(next, triedIds, sessionSeq, false);
+      } else {
+        stopPreviewAudio();
+      }
+    };
+
+    audio.onended = () => {
+      if (sessionSeq === playSessionSeqRef.current) {
+        setPlayingTrackId(null);
+      }
+    };
+    audio.onerror = handleFailure;
+
+    setPlayingTrackId(targetTrack.id);
+    try {
+      audio.src = srcToPlay;
+      audio.load();
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err: any) => {
+          if (err?.name === 'AbortError' || sessionSeq !== playSessionSeqRef.current) return;
+          handleFailure();
+        });
+      }
+    } catch {
+      handleFailure();
+    }
+  };
+
+  const handleTogglePlay = (track: JamendoTrackItem) => {
+    if (playingTrackId === track.id) {
+      stopPreviewAudio();
+      return;
+    }
+    const sessionSeq = ++playSessionSeqRef.current;
+    const triedIds = new Set<string>();
+    playTrackWithSilentSkip(track, triedIds, sessionSeq, false);
   };
 
   const handleUseTrack = (track: JamendoTrackItem) => {
@@ -580,54 +775,62 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
           </div>
         </div>
 
-        {/* Music Track List */}
+        {/* Music Track List (unplayable tracks are silently hidden; zero red/yellow error boxes) */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
-          {previewError && (
-            <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/30 text-amber-200 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{previewError}</span>
-            </div>
-          )}
-
           {loading ? (
             <div className="h-56 flex flex-col items-center justify-center gap-2.5 text-emerald-300">
               <Loader2 className="w-7 h-7 animate-spin" />
-              <p className="text-xs font-semibold">Loading tracks from Jamendo API...</p>
+              <p className="text-xs font-semibold">Loading playable tracks from Jamendo...</p>
             </div>
-          ) : errorMsg ? (
-            <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-500/30 text-amber-200 text-xs space-y-1.5">
-              <div className="flex items-center gap-2 font-extrabold text-amber-300">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>Jamendo Music API Notice</span>
-              </div>
-              <p className="leading-relaxed text-amber-100/90">{errorMsg}</p>
+          ) : unavailableMsg ? (
+            <div className="h-56 flex flex-col items-center justify-center gap-3 text-zinc-300 text-center px-4">
+              <Music className="w-8 h-8 text-emerald-400/60" />
+              <p className="text-xs leading-relaxed text-zinc-300 max-w-md">{unavailableMsg}</p>
+              <button
+                type="button"
+                onClick={() => void fetchJamendoMusic(query, activeCategory, islamicOnly, 0, false)}
+                className="px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer"
+              >
+                Try Again
+              </button>
             </div>
-          ) : tracks.length === 0 ? (
+          ) : visibleTracks.length === 0 ? (
             <div className="h-56 flex flex-col items-center justify-center gap-3 text-zinc-400 text-center px-4">
               <Music className="w-8 h-8 text-emerald-500/40" />
               <div>
-                <p className="text-sm font-bold text-zinc-200">No tracks found on Jamendo</p>
+                <p className="text-sm font-bold text-zinc-200">No playable tracks found</p>
                 <p className="text-xs text-zinc-400 mt-1">
-                  Try another keyword, switch category, or search across all Jamendo music.
+                  Try another keyword, switch category, or load more Jamendo tracks.
                 </p>
               </div>
-              {(islamicOnly || activeCategory !== 'All') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIslamicOnly(false);
-                    setActiveCategory('All');
-                    void fetchJamendoMusic(query, 'All', false, 0, false);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer"
-                >
-                  Search Across ALL Music
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {(islamicOnly || activeCategory !== 'All') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIslamicOnly(false);
+                      setActiveCategory('All');
+                      void fetchJamendoMusic(query, 'All', false, 0, false);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Search Across ALL Music
+                  </button>
+                )}
+                {hasMore && (
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    className="px-3.5 py-2 rounded-xl bg-[#0f221a] border border-emerald-500/30 text-emerald-300 text-xs font-bold cursor-pointer"
+                  >
+                    Load More Music
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <>
-              {tracks.map((track) => {
+              {visibleTracks.map((track) => {
                 const isPlaying = playingTrackId === track.id;
                 const isSelected = selectedTrack?.id === track.id;
 
@@ -647,7 +850,7 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
                         aria-label={isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
                         className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                           isPlaying
-                            ? 'bg-[#DC2626] text-white'
+                            ? 'bg-emerald-500 text-white'
                             : 'bg-[#16A34A] hover:bg-[#15803D] text-white'
                         }`}
                       >
@@ -662,6 +865,7 @@ export const YtJamendoMusicModal: React.FC<YtJamendoMusicModalProps> = ({
                         <img
                           src={track.imageUrl}
                           alt={track.title}
+                          referrerPolicy="no-referrer"
                           className="w-10 h-10 rounded-lg object-cover border border-emerald-500/20 shrink-0 hidden sm:block"
                           loading="lazy"
                         />

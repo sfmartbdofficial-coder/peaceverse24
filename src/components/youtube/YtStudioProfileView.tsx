@@ -86,6 +86,7 @@ import {
 import { useLanguage } from '../../context/LanguageContext';
 import { sanitizeInput } from '../../utils/security';
 import { CHANNEL_TYPE_OPTIONS, getChannelTypeOption } from '../../utils/channelTypes';
+import { normalizeChannelHandle } from '../../utils/channelHandle';
 import { YtStockLibraryPanel } from './YtStockLibraryPanel';
 import { YtJamendoMusicModal } from './YtJamendoMusicModal';
 import { PeaceStudioWorkspace, PeaceStudioSection } from './PeaceStudioWorkspace';
@@ -263,13 +264,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [deletingChannel, setDeletingChannel] = useState(false);
 
   // Edit Channel state (YouTube-style: Main ID separate from Creator Channel)
-  const buildSlugHandle = (raw?: string, fallbackName?: string) => {
-    const base = (raw || fallbackName || 'channel')
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, '')
-      .slice(0, 24);
-    return base || 'peacechannel';
-  };
+  const buildSlugHandle = (raw?: string, fallbackName?: string) =>
+    normalizeChannelHandle(raw, fallbackName);
   const resolvedChannelName = userProfile.channelName || userProfile.name || '';
   const resolvedChannelAvatar = userProfile.channelAvatar || userProfile.avatar || '';
   const resolvedChannelBanner = userProfile.channelBanner || '';
@@ -337,6 +333,9 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
   const [studioThumbPreview, setStudioThumbPreview] = useState('');
   const [studioStockThumbUrl, setStudioStockThumbUrl] = useState('');
   const [studioStockThumbAuthor, setStudioStockThumbAuthor] = useState('');
+  const [studioStockVideoUrl, setStudioStockVideoUrl] = useState('');
+  const [studioStockVideoAuthor, setStudioStockVideoAuthor] = useState('');
+  const [studioStockVideoThumb, setStudioStockVideoThumb] = useState('');
   const [showStockLibrary, setShowStockLibrary] = useState(false);
   const [showMusicPicker, setShowMusicPicker] = useState(false);
   const [studioMusic, setStudioMusic] = useState<BackgroundMusicTrack | null>(null);
@@ -582,6 +581,9 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       }
       setStudioMediaKind('image');
       setStudioVideoFile(file);
+      setStudioStockVideoUrl('');
+      setStudioStockVideoAuthor('');
+      setStudioStockVideoThumb('');
       setStudioVideoDuration(0);
       setStudioVideoPreview(URL.createObjectURL(file));
       if (!studioTitle.trim()) {
@@ -606,6 +608,9 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     }
     setStudioMediaKind('video');
     setStudioVideoFile(file);
+    setStudioStockVideoUrl('');
+    setStudioStockVideoAuthor('');
+    setStudioStockVideoThumb('');
     setStudioVideoDuration(dur);
     setStudioVideoPreview(URL.createObjectURL(file));
     if (!studioTitle.trim()) {
@@ -648,8 +653,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       onOpenCreateChannel?.();
       return;
     }
-    if (!studioVideoFile) {
-      setStudioUploadErr('Please select a video or photo file to upload.');
+    if (!studioVideoFile && !studioStockVideoUrl) {
+      setStudioUploadErr('Please select a video/photo file or pick a Stock Library video.');
       return;
     }
     const cleanTitle = sanitizeInput(studioTitle.trim(), 140);
@@ -661,18 +666,25 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
     setStudioUploading(true);
     setStudioProgress(6);
     try {
-      const uploadedVideoUrl = await uploadMediaFile(studioVideoFile, {
-        mimeType: studioVideoFile.type || 'video/mp4',
-        fileName: cleanTitle,
-        onProgress: (pct: number) =>
-          setStudioProgress(Math.min(90, Math.max(6, Math.round(pct * 0.9)))),
-      });
+      const activeCreatorId =
+        userProfile.id || userProfile.channelHandle || userProfile.channelName || userProfile.name;
+      const uploadedVideoUrl = studioVideoFile
+        ? await uploadMediaFile(studioVideoFile, {
+            mimeType: studioVideoFile.type || 'video/mp4',
+            fileName: cleanTitle,
+            creatorId: activeCreatorId,
+            onProgress: (pct: number) =>
+              setStudioProgress(Math.min(90, Math.max(6, Math.round(pct * 0.9)))),
+          })
+        : studioStockVideoUrl;
 
-      let uploadedThumbUrl: string | undefined = studioStockThumbUrl || undefined;
+      let uploadedThumbUrl: string | undefined =
+        studioStockThumbUrl || studioStockVideoThumb || undefined;
       if (studioThumbFile) {
         uploadedThumbUrl = await uploadMediaFile(studioThumbFile, {
           mimeType: studioThumbFile.type || 'image/jpeg',
           fileName: `${cleanTitle}-thumb`,
+          creatorId: activeCreatorId,
         });
       }
 
@@ -747,6 +759,9 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       setStudioTitle('');
       setStudioDescription('');
       setStudioVideoFile(null);
+      setStudioStockVideoUrl('');
+      setStudioStockVideoAuthor('');
+      setStudioStockVideoThumb('');
       setStudioMediaKind('video');
       setStudioVideoPreview('');
       setStudioThumbFile(null);
@@ -2784,9 +2799,9 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                   disabled={studioUploading}
                   className="hidden"
                 />
-                {studioVideoFile ? (
+                {studioVideoFile || studioStockVideoUrl ? (
                   <div className="space-y-2">
-                    {studioMediaKind === 'image' ? (
+                    {studioMediaKind === 'image' && !studioStockVideoUrl ? (
                       <img
                         src={studioVideoPreview}
                         alt="Selected photo preview"
@@ -2794,15 +2809,21 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
                       />
                     ) : (
                       <video
-                        src={studioVideoPreview}
+                        src={studioVideoPreview || studioStockVideoUrl}
                         controls
+                        loop
+                        playsInline
                         className="w-full max-h-52 rounded-xl bg-black mx-auto"
                       />
                     )}
                     <p className="text-xs font-bold text-[#16A34A] flex items-center justify-center gap-1">
                       <CheckCircle2 className="w-4 h-4" />
-                      <span className="truncate max-w-[260px]">{studioVideoFile.name}</span>
-                      {studioMediaKind === 'video' && studioVideoDuration > 0 && (
+                      <span className="truncate max-w-[260px]">
+                        {studioVideoFile
+                          ? studioVideoFile.name
+                          : `Stock Video (${studioStockVideoAuthor || 'Pexels'})`}
+                      </span>
+                      {(studioMediaKind === 'video' || studioStockVideoUrl) && studioVideoDuration > 0 && (
                         <span>({formatStudioSeconds(studioVideoDuration)})</span>
                       )}
                     </p>
@@ -3073,10 +3094,39 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               </div>
 
               <p className="text-xs text-zinc-300 leading-relaxed">
-                Search free Halal backgrounds, mosques, Quran visuals &amp; nature thumbnails for your video creation.
+                Search free Halal photos &amp; background videos (mosque, quran, nature, kaaba) from Pexels for your videos.
               </p>
 
-              {studioStockThumbUrl && (
+              {studioStockVideoUrl && (
+                <div className="rounded-2xl overflow-hidden border border-emerald-400/40 bg-black/50">
+                  <video
+                    src={studioStockVideoUrl}
+                    poster={studioStockVideoThumb || undefined}
+                    controls
+                    muted
+                    loop
+                    playsInline
+                    className="w-full aspect-video object-cover"
+                  />
+                  <div className="px-3 py-1.5 flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-emerald-300">✓ Background Video</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudioStockVideoUrl('');
+                        setStudioStockVideoAuthor('');
+                        setStudioStockVideoThumb('');
+                        if (!studioVideoFile) setStudioVideoPreview('');
+                      }}
+                      className="text-zinc-400 hover:text-white font-bold cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {studioStockThumbUrl && !studioStockVideoUrl && (
                 <div className="rounded-2xl overflow-hidden border border-emerald-400/40 bg-black/50">
                   <img
                     src={studioStockThumbUrl}
@@ -3103,8 +3153,8 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
               </button>
 
               <div className="pt-2 border-t border-emerald-500/15 text-[11px] text-zinc-400 space-y-1">
-                <p>• Search: islamic background, mosque, quran, nature</p>
-                <p>• Click &quot;Use&quot; to apply directly as thumbnail</p>
+                <p>• Photos &amp; Videos: islamic background, mosque, quran, nature, kaaba</p>
+                <p>• Click &quot;Use&quot; to attach directly</p>
               </div>
             </aside>
           </div>
@@ -3556,12 +3606,34 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
       <YtStockLibraryPanel
         isOpen={showStockLibrary}
         selectedImageUrl={studioStockThumbUrl}
+        selectedVideoUrl={studioStockVideoUrl}
         onClose={() => setShowStockLibrary(false)}
         onSelectImage={(img) => {
           setStudioThumbFile(null);
           setStudioThumbPreview('');
           setStudioStockThumbUrl(img.url);
           setStudioStockThumbAuthor(img.author);
+        }}
+        onSelectVideo={(vid) => {
+          if (studioVideoPreview && studioVideoPreview.startsWith('blob:')) {
+            URL.revokeObjectURL(studioVideoPreview);
+          }
+          setStudioVideoFile(null);
+          setStudioMediaKind('video');
+          setStudioStockVideoUrl(vid.url);
+          setStudioStockVideoAuthor(vid.author);
+          setStudioStockVideoThumb(vid.thumbnailUrl || '');
+          setStudioVideoPreview(vid.url);
+          setStudioVideoDuration(vid.durationSeconds || 15);
+          if (!studioThumbFile && !studioStockThumbUrl && vid.thumbnailUrl) {
+            setStudioStockThumbUrl(vid.thumbnailUrl);
+            setStudioStockThumbAuthor(vid.author);
+          }
+          if (!studioTitle.trim() && vid.tags) {
+            setStudioTitle(vid.tags.slice(0, 90));
+          }
+          setStudioUploadErr(null);
+          setStudioUploadOk('Pexels থেকে ব্যাকগ্রাউন্ড ভিডিও যুক্ত হয়েছে।');
         }}
       />
 

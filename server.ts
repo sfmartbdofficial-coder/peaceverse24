@@ -12,6 +12,7 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { registerAdminHubRoutes } from './server/adminHub';
 import { registerPaymentAndAdsRoutes } from './server/paymentsAndAds';
+import { registerCommunityHubRoutes } from './server/communityHubs';
 import { resolveCountryCurrencyProfile } from './src/data/paymentCatalog';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1406,6 +1407,13 @@ interface ServerDirectoryUser {
   verified: boolean;
   allowFriendRequests: boolean;
   emailHash?: string;
+  isCreator?: boolean;
+  channelName?: string;
+  channelHandle?: string;
+  channelAvatar?: string;
+  channelBanner?: string;
+  channelCategory?: string;
+  channelType?: string;
   updatedAt: string;
   updatedAtMillis: number;
 }
@@ -1502,6 +1510,13 @@ function loadUserDirectoryFromDisk(): void {
             verified: Boolean(entry.verified),
             allowFriendRequests: entry.allowFriendRequests !== false,
             emailHash: typeof entry.emailHash === 'string' ? entry.emailHash : undefined,
+            isCreator: typeof entry.isCreator === 'boolean' ? entry.isCreator : undefined,
+            channelName: typeof entry.channelName === 'string' ? entry.channelName.slice(0, 120) : undefined,
+            channelHandle: typeof entry.channelHandle === 'string' ? entry.channelHandle.slice(0, 80) : undefined,
+            channelAvatar: typeof entry.channelAvatar === 'string' ? entry.channelAvatar.slice(0, 1000) : undefined,
+            channelBanner: typeof entry.channelBanner === 'string' ? entry.channelBanner.slice(0, 1000) : undefined,
+            channelCategory: typeof entry.channelCategory === 'string' ? entry.channelCategory.slice(0, 80) : undefined,
+            channelType: typeof entry.channelType === 'string' ? entry.channelType.slice(0, 40) : undefined,
             updatedAt: String(entry.updatedAt || new Date().toISOString()),
             updatedAtMillis: Number(entry.updatedAtMillis || Date.now()),
           });
@@ -1914,6 +1929,32 @@ function serverSkeleton(input: string): string {
   return p[0] + p.slice(1).replace(/[aeiou]/g, '');
 }
 
+function normalizeServerChannelHandle(raw?: string | null, fallbackName?: string | null): string {
+  const cleanRaw = String(raw || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+  const base = cleanRaw || serverBnToEn(String(fallbackName || '').trim());
+  return base
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/[^a-z0-9._-]/g, '')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 32);
+}
+
+function getMergedChannelSubscriberCount(keys: Array<string | undefined>): number {
+  const seen = new Set<string>();
+  for (const key of keys) {
+    if (!key) continue;
+    const list = serverChannelSubscribersMap.get(key) || [];
+    for (const sub of list) {
+      if (sub?.id) seen.add(sub.id);
+    }
+  }
+  return seen.size;
+}
+
 function toPublicDirectoryUser(u: ServerDirectoryUser) {
   return {
     id: u.id,
@@ -1925,6 +1966,13 @@ function toPublicDirectoryUser(u: ServerDirectoryUser) {
     location: u.location || undefined,
     verified: u.verified,
     allowFriendRequests: u.allowFriendRequests,
+    ...(u.isCreator ? { isCreator: true } : {}),
+    ...(u.channelName ? { channelName: u.channelName } : {}),
+    ...(u.channelHandle ? { channelHandle: u.channelHandle } : {}),
+    ...(u.channelAvatar ? { channelAvatar: u.channelAvatar } : {}),
+    ...(u.channelBanner ? { channelBanner: u.channelBanner } : {}),
+    ...(u.channelCategory ? { channelCategory: u.channelCategory } : {}),
+    ...(u.channelType ? { channelType: u.channelType } : {}),
   };
 }
 
@@ -2273,6 +2321,15 @@ app.post('/api/users/sync', async (req, res) => {
       verified: Boolean(body.verified ?? existing?.verified),
       allowFriendRequests: body.allowFriendRequests !== false,
       emailHash,
+      isCreator: Boolean(body.isCreator ?? existing?.isCreator),
+      channelName: sanitizeServerText(body.channelName, 120) || existing?.channelName,
+      channelHandle:
+        normalizeServerChannelHandle(body.channelHandle || body.username, body.channelName) ||
+        existing?.channelHandle,
+      channelAvatar: sanitizeServerAvatarUrl(body.channelAvatar) || existing?.channelAvatar,
+      channelBanner: sanitizeServerAvatarUrl(body.channelBanner) || existing?.channelBanner,
+      channelCategory: sanitizeServerText(body.channelCategory, 80) || existing?.channelCategory,
+      channelType: sanitizeServerText(body.channelType, 40) || existing?.channelType,
       updatedAt: new Date().toISOString(),
       updatedAtMillis: Date.now(),
     };
@@ -2385,6 +2442,174 @@ app.post('/api/posts/:id/view', (req, res) => {
   serverPublicPostsMap.set(postId, updated);
   persistPublicPostsToDisk();
   return res.json({ ok: true, postId, viewsCount: nextViews });
+});
+
+app.post('/api/channels/register', async (req, res) => {
+  try {
+    const verifiedToken = await verifyFirebaseBearerToken(req.headers.authorization).catch(() => null);
+    const body = req.body || {};
+    const requestedUid = sanitizeServerText(body.uid || body.id, 120);
+    const uid = verifiedToken?.uid || requestedUid;
+    const channelName = sanitizeServerText(body.channelName || body.name || body.displayName, 120);
+    if (!uid || !channelName) {
+      return res.status(400).json({ ok: false, error: 'Channel ID and channel name are required.' });
+    }
+
+    const existing = serverUserDirectoryMap.get(uid);
+    if (existing?.emailHash && verifiedToken?.uid !== uid) {
+      return res.status(401).json({ ok: false, error: 'Authentication required to update this channel.' });
+    }
+
+    const safeHandle =
+      normalizeServerChannelHandle(body.channelHandle || body.username, channelName) ||
+      existing?.channelHandle ||
+      normalizeServerChannelHandle('', uid);
+
+    const chAvatar =
+      sanitizeServerAvatarUrl(body.channelAvatar || body.avatar) ||
+      existing?.channelAvatar ||
+      existing?.avatar ||
+      `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(channelName)}&backgroundColor=1877f2,0ea5e9,3b82f6`;
+    const chBanner = sanitizeServerAvatarUrl(body.channelBanner || body.coverPhoto) || existing?.channelBanner || '';
+    const bio = sanitizeServerText(body.bio, 300) || existing?.bio || '';
+    const channelCategory = sanitizeServerText(body.channelCategory, 80) || existing?.channelCategory || '';
+    const channelType = sanitizeServerText(body.channelType, 40) || existing?.channelType || 'creator';
+
+    const record: ServerDirectoryUser = {
+      id: uid,
+      uid,
+      displayName: existing?.displayName || channelName,
+      username: existing?.username || safeHandle,
+      transliteratedName: existing?.transliteratedName || serverBnToEn(channelName),
+      avatar: existing?.avatar || chAvatar,
+      bio,
+      location: existing?.location || '',
+      verified: Boolean(body.verified ?? existing?.verified),
+      allowFriendRequests: existing?.allowFriendRequests ?? true,
+      emailHash: existing?.emailHash,
+      isCreator: true,
+      channelName,
+      channelHandle: safeHandle,
+      channelAvatar: chAvatar,
+      channelBanner: chBanner,
+      channelCategory,
+      channelType,
+      updatedAt: new Date().toISOString(),
+      updatedAtMillis: Date.now(),
+    };
+
+    serverUserDirectoryMap.set(uid, record);
+    persistUserDirectoryToDisk();
+
+    const subscribersCount = getMergedChannelSubscriberCount([uid, channelName, record.displayName]);
+    return res.json({
+      ok: true,
+      subscribersCount,
+      channel: {
+        ...toPublicDirectoryUser(record),
+        subscribersCount,
+      },
+    });
+  } catch (err: any) {
+    console.error('Channel register error:', err);
+    return res.status(500).json({ ok: false, error: 'Failed to register channel.' });
+  }
+});
+
+app.get('/api/channels/by-handle/:handle', (req, res) => {
+  const rawParam = sanitizeServerText(req.params.handle, 120)
+    .replace(/^@+/, '')
+    .toLowerCase();
+  const cleanHandle = normalizeServerChannelHandle(rawParam);
+  if (!rawParam && !cleanHandle) {
+    return res.status(400).json({ ok: false, error: 'Missing channel handle.' });
+  }
+
+  let bestUser: ServerDirectoryUser | null = null;
+  let bestScore = 0;
+
+  for (const u of serverUserDirectoryMap.values()) {
+    const chHandle = normalizeServerChannelHandle(u.channelHandle || u.username, u.channelName || u.displayName);
+    const nameSlug = normalizeServerChannelHandle('', u.channelName || u.displayName);
+    let score = 0;
+    if (u.channelHandle && u.channelHandle.toLowerCase() === cleanHandle) score = 120;
+    else if (u.username && u.username.toLowerCase() === cleanHandle) score = 105;
+    else if (rawParam && u.id.toLowerCase() === rawParam) score = 95;
+    else if (cleanHandle && (chHandle === cleanHandle || nameSlug === cleanHandle)) score = 80;
+    if (u.isCreator && score > 0) score += 10;
+    if (score > bestScore) {
+      bestScore = score;
+      bestUser = u;
+    }
+  }
+
+  const allPosts = Array.from(serverPublicPostsMap.values()).sort(
+    (a, b) => (Number(b.createdAtMillis) || 0) - (Number(a.createdAtMillis) || 0)
+  );
+
+  const matchingPosts = allPosts.filter((p) => {
+    const aName = String(p.author?.name || '').trim();
+    const aSlug = normalizeServerChannelHandle('', aName);
+    if (bestUser) {
+      if (bestUser.id && p.authorId === bestUser.id) return true;
+      const targetNames = [bestUser.channelName, bestUser.displayName]
+        .filter(Boolean)
+        .map((n) => String(n).trim().toLowerCase());
+      if (aName && targetNames.includes(aName.toLowerCase())) return true;
+      const targetHandle = normalizeServerChannelHandle(bestUser.channelHandle || bestUser.username, bestUser.channelName || bestUser.displayName);
+      if (targetHandle && aSlug === targetHandle) return true;
+      return false;
+    }
+    if (rawParam && String(p.authorId || '').toLowerCase() === rawParam) return true;
+    return Boolean(cleanHandle && aSlug === cleanHandle);
+  });
+
+  if (!bestUser && matchingPosts.length === 0) {
+    return res.status(404).json({ ok: false, error: 'Channel not found.' });
+  }
+
+  if (bestUser) {
+    const subscribersCount = getMergedChannelSubscriberCount([
+      bestUser.id,
+      bestUser.channelName,
+      bestUser.displayName,
+    ]);
+    return res.json({
+      ok: true,
+      channel: {
+        ...toPublicDirectoryUser(bestUser),
+        channelHandle:
+          bestUser.channelHandle ||
+          normalizeServerChannelHandle(bestUser.username, bestUser.channelName || bestUser.displayName),
+        subscribersCount,
+      },
+      posts: matchingPosts,
+    });
+  }
+
+  const samplePost = matchingPosts[0];
+  const fallbackName = String(samplePost.author?.name || `@${cleanHandle}`);
+  const fallbackId = String(samplePost.authorId || cleanHandle);
+  const subscribersCount = getMergedChannelSubscriberCount([fallbackId, fallbackName]);
+  return res.json({
+    ok: true,
+    channel: {
+      id: fallbackId,
+      uid: fallbackId,
+      displayName: fallbackName,
+      name: fallbackName,
+      channelName: fallbackName,
+      channelHandle: cleanHandle,
+      username: cleanHandle,
+      avatar: String(samplePost.author?.avatar || '/icon-192.png'),
+      channelAvatar: String(samplePost.author?.avatar || '/icon-192.png'),
+      channelBanner: '',
+      verified: Boolean(samplePost.author?.verified),
+      isCreator: true,
+      subscribersCount,
+    },
+    posts: matchingPosts,
+  });
 });
 
 app.get('/api/channels/:channelId/subscribers', (req, res) => {
@@ -2933,24 +3158,220 @@ app.get('/api/geo', (req, res) => {
   });
 });
 
-app.get('/api/pixabay/search', async (req, res) => {
+function sanitizeHttpsMediaUrl(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  let clean = val.trim();
+  if (!clean) return '';
+  if (clean.startsWith('http://')) clean = `https://${clean.slice(7)}`;
+  if (!clean.startsWith('https://')) return '';
+  if (/^(javascript|vbscript|data):/i.test(clean)) return '';
+  return clean.slice(0, 1200);
+}
+
+function formatStockDuration(secNum: unknown): { duration: string; durationSeconds: number } {
+  const s = Number.isFinite(Number(secNum)) && Number(secNum) > 0 ? Math.round(Number(secNum)) : 12;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return { duration: `${m}:${rem < 10 ? '0' : ''}${rem}`, durationSeconds: s };
+}
+
+function extractPexelsVideoTitle(urlStr: string, fallbackQuery: string): string {
   try {
-    const apiKey =
+    const pathname = new URL(urlStr).pathname;
+    const slug = pathname.split('/').filter(Boolean).pop() || '';
+    const cleaned = slug.replace(/-\d+$/, '').replace(/[-_]+/g, ' ').trim();
+    if (cleaned.length >= 3) return sanitizeServerText(cleaned, 90);
+  } catch {}
+  return sanitizeServerText(fallbackQuery, 90) || 'Islamic Background Video';
+}
+
+async function handleStockMediaSearch(req: express.Request, res: express.Response) {
+  try {
+    const pexelsKey =
+      process.env.PEXELS_API_KEY?.trim() ||
+      process.env.VITE_PEXELS_API_KEY?.trim() ||
+      '';
+    const pixabayKey =
       process.env.PIXABAY_API_KEY?.trim() ||
       process.env.VITE_PIXABAY_API_KEY?.trim() ||
       '';
-    if (!apiKey || apiKey.includes('YOUR_')) {
+
+    const mediaType = req.query.type === 'videos' || req.query.type === 'video' ? 'videos' : 'photos';
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
+    const query = sanitizeServerText(rawQuery, 100) || 'islamic background';
+
+    if (mediaType === 'videos') {
+      if (pexelsKey && !pexelsKey.includes('YOUR_')) {
+        const upstreamUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&per_page=20`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          headers: {
+            Authorization: pexelsKey,
+            Accept: 'application/json',
+          },
+        });
+        if (!upstreamRes.ok) {
+          const errText = await upstreamRes.text().catch(() => '');
+          return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
+            ok: false,
+            error: errText || `Pexels Videos API error (${upstreamRes.status})`,
+          });
+        }
+        const data: any = await upstreamRes.json().catch(() => null);
+        const videos = (Array.isArray(data?.videos) ? data.videos : [])
+          .slice(0, 20)
+          .map((item: any) => {
+            const mp4Files = (Array.isArray(item.video_files) ? item.video_files : [])
+              .filter((f: any) => f && typeof f.link === 'string' && String(f.file_type || '').includes('mp4'))
+              .sort((a: any, b: any) => (Number(a.width) || 0) - (Number(b.width) || 0));
+            const sdFile =
+              mp4Files.find((f: any) => (Number(f.width) || 0) >= 480 && (Number(f.width) || 0) <= 960) ||
+              mp4Files[0];
+            const hdFile =
+              [...mp4Files]
+                .reverse()
+                .find((f: any) => (Number(f.width) || 0) >= 720 && (Number(f.width) || 0) <= 1920) ||
+              mp4Files[mp4Files.length - 1];
+            const videoUrl = sanitizeHttpsMediaUrl(hdFile?.link || sdFile?.link);
+            const previewVideoUrl = sanitizeHttpsMediaUrl(sdFile?.link || hdFile?.link) || videoUrl;
+            const thumb =
+              sanitizeHttpsMediaUrl(item.image) ||
+              sanitizeHttpsMediaUrl(item.video_pictures?.[0]?.picture);
+            if (!videoUrl) return null;
+            const { duration, durationSeconds } = formatStockDuration(item.duration);
+            return {
+              id: Number(item.id) || Date.now(),
+              mediaType: 'video' as const,
+              tags: extractPexelsVideoTitle(String(item.url || ''), query),
+              thumbnailUrl: thumb,
+              previewVideoUrl,
+              videoUrl,
+              duration,
+              durationSeconds,
+              user: sanitizeServerText(item.user?.name || 'Pexels Creator', 80) || 'Pexels Creator',
+              width: Number(item.width) || 1280,
+              height: Number(item.height) || 720,
+              source: 'Pexels' as const,
+            };
+          })
+          .filter(Boolean);
+
+        return res.json({
+          ok: true,
+          mediaType: 'videos',
+          provider: 'Pexels',
+          query,
+          totalHits: Number(data?.total_results) || videos.length,
+          videos,
+        });
+      }
+
+      if (pixabayKey && !pixabayKey.includes('YOUR_')) {
+        const upstreamUrl = `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(query)}&per_page=20&safesearch=true`;
+        const upstreamRes = await fetch(upstreamUrl, { headers: { Accept: 'application/json' } });
+        if (!upstreamRes.ok) {
+          const errText = await upstreamRes.text().catch(() => '');
+          return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
+            ok: false,
+            error: errText || `Pixabay Videos API error (${upstreamRes.status})`,
+          });
+        }
+        const data: any = await upstreamRes.json().catch(() => null);
+        const videos = (Array.isArray(data?.hits) ? data.hits : [])
+          .slice(0, 20)
+          .map((item: any) => {
+            const vMap = item?.videos || {};
+            const hdUrl = sanitizeHttpsMediaUrl(vMap.medium?.url || vMap.large?.url || vMap.small?.url);
+            const previewUrl = sanitizeHttpsMediaUrl(vMap.small?.url || vMap.tiny?.url || vMap.medium?.url) || hdUrl;
+            const thumb = sanitizeHttpsMediaUrl(
+              item.userImageURL ? item.videos?.medium?.thumbnail || item.videos?.small?.thumbnail : item.videos?.medium?.thumbnail
+            ) || sanitizeHttpsMediaUrl(vMap.small?.thumbnail || vMap.tiny?.thumbnail);
+            if (!hdUrl) return null;
+            const { duration, durationSeconds } = formatStockDuration(item.duration);
+            return {
+              id: Number(item.id) || Date.now(),
+              mediaType: 'video' as const,
+              tags: sanitizeServerText(item.tags || query, 120) || query,
+              thumbnailUrl: thumb,
+              previewVideoUrl: previewUrl,
+              videoUrl: hdUrl,
+              duration,
+              durationSeconds,
+              user: sanitizeServerText(item.user || 'Pixabay Creator', 80) || 'Pixabay Creator',
+              width: Number(vMap.medium?.width || vMap.small?.width) || 1280,
+              height: Number(vMap.medium?.height || vMap.small?.height) || 720,
+              source: 'Pixabay' as const,
+            };
+          })
+          .filter(Boolean);
+
+        return res.json({
+          ok: true,
+          mediaType: 'videos',
+          provider: 'Pixabay',
+          query,
+          totalHits: Number(data?.totalHits) || videos.length,
+          videos,
+        });
+      }
+
       return res.status(503).json({
         ok: false,
-        code: 'PIXABAY_NOT_CONFIGURED',
-        error: 'PIXABAY_API_KEY is not configured in environment variables.',
+        code: 'PEXELS_NOT_CONFIGURED',
+        error: 'PEXELS_API_KEY is not configured in environment variables.',
       });
     }
 
-    const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
-    const query = sanitizeServerText(rawQuery, 100) || 'islamic background';
-    const upstreamUrl = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&image_type=photo&per_page=20&safesearch=true`;
+    // Photos tab: use Pexels Photos if PEXELS_API_KEY is configured, otherwise fall back to Pixabay Photos
+    if (pexelsKey && !pexelsKey.includes('YOUR_')) {
+      const upstreamUrl = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=20`;
+      const upstreamRes = await fetch(upstreamUrl, {
+        headers: {
+          Authorization: pexelsKey,
+          Accept: 'application/json',
+        },
+      });
+      if (!upstreamRes.ok) {
+        const errText = await upstreamRes.text().catch(() => '');
+        return res.status(upstreamRes.status >= 500 ? 502 : upstreamRes.status).json({
+          ok: false,
+          error: errText || `Pexels Photos API error (${upstreamRes.status})`,
+        });
+      }
+      const data: any = await upstreamRes.json().catch(() => null);
+      const hits = (Array.isArray(data?.photos) ? data.photos : [])
+        .slice(0, 20)
+        .map((item: any) => ({
+          id: Number(item.id) || Date.now(),
+          tags: sanitizeServerText(item.alt || query, 120) || query,
+          previewURL: sanitizeHttpsMediaUrl(item.src?.medium || item.src?.small),
+          webformatURL: sanitizeHttpsMediaUrl(item.src?.large || item.src?.medium),
+          largeImageURL: sanitizeHttpsMediaUrl(item.src?.large2x || item.src?.original || item.src?.large),
+          user: sanitizeServerText(item.photographer || 'Pexels Creator', 80) || 'Pexels Creator',
+          imageWidth: Number(item.width) || 1280,
+          imageHeight: Number(item.height) || 720,
+          source: 'Pexels' as const,
+        }))
+        .filter((p: any) => Boolean(p.webformatURL || p.largeImageURL));
 
+      return res.json({
+        ok: true,
+        mediaType: 'photos',
+        provider: 'Pexels',
+        query,
+        totalHits: Number(data?.total_results) || hits.length,
+        hits,
+      });
+    }
+
+    if (!pixabayKey || pixabayKey.includes('YOUR_')) {
+      return res.status(503).json({
+        ok: false,
+        code: 'PEXELS_NOT_CONFIGURED',
+        error: 'PEXELS_API_KEY or PIXABAY_API_KEY is not configured in environment variables.',
+      });
+    }
+
+    const upstreamUrl = `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(query)}&image_type=photo&per_page=20&safesearch=true`;
     const upstreamRes = await fetch(upstreamUrl, {
       headers: { Accept: 'application/json' },
     });
@@ -2967,17 +3388,20 @@ app.get('/api/pixabay/search', async (req, res) => {
       ? data.hits.slice(0, 20).map((item: any) => ({
           id: item.id,
           tags: typeof item.tags === 'string' ? item.tags : '',
-          previewURL: item.previewURL || item.webformatURL || '',
-          webformatURL: item.webformatURL || item.previewURL || '',
-          largeImageURL: item.largeImageURL || item.webformatURL || '',
-          user: typeof item.user === 'string' ? item.user : 'Pixabay Creator',
+          previewURL: sanitizeHttpsMediaUrl(item.previewURL || item.webformatURL),
+          webformatURL: sanitizeHttpsMediaUrl(item.webformatURL || item.previewURL),
+          largeImageURL: sanitizeHttpsMediaUrl(item.largeImageURL || item.webformatURL),
+          user: sanitizeServerText(item.user || 'Pixabay Creator', 80) || 'Pixabay Creator',
           imageWidth: Number(item.imageWidth) || 1280,
           imageHeight: Number(item.imageHeight) || 720,
+          source: 'Pixabay' as const,
         }))
       : [];
 
     return res.json({
       ok: true,
+      mediaType: 'photos',
+      provider: 'Pixabay',
       query,
       totalHits: Number(data?.totalHits) || hits.length,
       hits,
@@ -2985,10 +3409,14 @@ app.get('/api/pixabay/search', async (req, res) => {
   } catch (err: any) {
     return res.status(500).json({
       ok: false,
-      error: err?.message || 'Failed to fetch Stock Library images.',
+      error: err?.message || 'Failed to fetch Stock Library media.',
     });
   }
-});
+}
+
+app.get('/api/stock/search', handleStockMediaSearch);
+app.get('/api/pexels/search', handleStockMediaSearch);
+app.get('/api/pixabay/search', handleStockMediaSearch);
 
 const JAMENDO_ISLAMIC_FILTER_REGEX =
   /\b(islam|islamic|nasheed|naat|hamd|quran|waz|ramadan|eid|dua|arabic|oriental|mosque|madina|makkah|sufi|spiritual|meditation|hijaz|taqwa|halal)\b/i;
@@ -3016,7 +3444,7 @@ function formatJamendoDuration(secNum: any): { duration: string; durationSeconds
 
 function normalizeJamendoTracks(rawList: any[], requestedCategory: string) {
   return rawList
-    .filter((item) => item && typeof item === 'object' && Boolean(item.audio))
+    .filter((item) => item && typeof item === 'object' && Boolean(sanitizeHttpsMediaUrl(item.audio || item.audiodownload)))
     .slice(0, 60)
     .map((item) => {
       const { duration, durationSeconds } = formatJamendoDuration(item.duration);
@@ -3026,6 +3454,8 @@ function normalizeJamendoTracks(rawList: any[], requestedCategory: string) {
       const title = sanitizeServerText(item.name || 'Jamendo Track', 120);
       const artist = sanitizeServerText(item.artist_name || 'Jamendo Artist', 80);
       const isIslamic = JAMENDO_ISLAMIC_FILTER_REGEX.test(`${title} ${artist} ${tagStr}`);
+      const primaryAudio = sanitizeHttpsMediaUrl(item.audio || item.audiodownload);
+      const downloadAudio = item.audiodownload_allowed ? sanitizeHttpsMediaUrl(item.audiodownload) : '';
       return {
         id: String(item.id),
         title,
@@ -3037,9 +3467,10 @@ function normalizeJamendoTracks(rawList: any[], requestedCategory: string) {
         tags: sanitizeServerText(tagStr, 120),
         duration,
         durationSeconds,
-        audioUrl: String(item.audio),
-        imageUrl: item.album_image || item.image || undefined,
-        licenseUrl: item.license_ccurl || undefined,
+        audioUrl: primaryAudio,
+        fallbackAudioUrl: downloadAudio && downloadAudio !== primaryAudio ? downloadAudio : undefined,
+        imageUrl: sanitizeHttpsMediaUrl(item.album_image || item.image) || undefined,
+        licenseUrl: sanitizeHttpsMediaUrl(item.license_ccurl) || undefined,
         isIslamic,
         copyrightSafe: true as const,
         source: 'Jamendo Music' as const,
@@ -4055,6 +4486,7 @@ app.post('/api/meilisearch/index-user', async (req, res) => {
 
 registerAdminHubRoutes(app);
 registerPaymentAndAdsRoutes(app);
+registerCommunityHubRoutes(app, USER_DIRECTORY_DATA_DIR);
 
 async function startServer() {
   const httpServer = http.createServer(app);

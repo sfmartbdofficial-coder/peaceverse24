@@ -20,6 +20,7 @@ import { useResolvedMediaUrl } from '../../lib/mediaStorage';
 import { isShortDurationPost } from '../../utils/videoDuration';
 import { PeaceAdSlot } from '../ads/PeaceAdSlot';
 import { BoostedFeedCard } from '../boost/BoostedFeedCard';
+import { HUB_CARDS, HubPageId } from '../hubs/hubCatalog';
 
 interface YtHomeFeedProps {
   posts: PostItem[];
@@ -52,6 +53,8 @@ interface YtHomeFeedProps {
   onOpenPremium?: () => void;
   boostCampaigns?: BoostCampaignRecord[];
   onOpenBoost?: (post?: PostItem | null) => void;
+  onOpenChannel?: (post: PostItem) => void;
+  onOpenHubPage?: (hubId: HubPageId) => void;
 }
 
 const CATEGORIES = [
@@ -210,6 +213,8 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
   onOpenPremium,
   boostCampaigns = [],
   onOpenBoost,
+  onOpenChannel,
+  onOpenHubPage,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
@@ -501,6 +506,71 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
         </section>
       )}
 
+      {/* 7-Card Horizontal Feature Shelf (Top of Home Feed, above Shorts) */}
+      {!isSearchActive && (
+        <section className="px-3 sm:px-5 pt-4 pb-2 border-b border-zinc-200/80">
+          <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-2">
+            {HUB_CARDS.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => onOpenHubPage?.(card.id)}
+                className={`group w-[166px] sm:w-[196px] shrink-0 rounded-2xl overflow-hidden border text-left flex flex-col cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 active:scale-[0.98] shadow-xs ${card.accentClass}`}
+              >
+                <div className="relative w-full h-[138px] sm:h-[158px] overflow-hidden shrink-0 bg-zinc-950">
+                  {card.customVisual === 'global_azan_map' ? (
+                    <div className="w-full h-full bg-gradient-to-br from-[#061224] via-[#0B2242] to-[#040B16] flex items-center justify-center p-2">
+                      <svg
+                        viewBox="0 0 240 150"
+                        className="w-full h-full"
+                        aria-hidden="true"
+                      >
+                        <rect width="240" height="150" fill="none" />
+                        <g fill="#123159" stroke="#D4AF37" strokeOpacity="0.45" strokeWidth="0.9">
+                          <path d="M20,30 L52,22 L75,35 L60,65 L40,72 L24,48 Z" />
+                          <path d="M56,78 L78,84 L85,112 L68,136 L55,118 Z" />
+                          <path d="M108,28 L142,24 L148,46 L112,50 Z" />
+                          <path d="M108,56 L138,54 L152,78 L140,115 L118,108 L106,76 Z" />
+                          <path d="M138,32 L195,24 L218,52 L200,82 L168,86 L146,66 Z" />
+                          <path d="M188,96 L218,94 L224,118 L196,124 Z" />
+                        </g>
+                        {[
+                          { x: 132, y: 66 },
+                          { x: 174, y: 64 },
+                          { x: 126, y: 42 },
+                          { x: 158, y: 54 },
+                          { x: 52, y: 46 },
+                        ].map((pt, idx) => (
+                          <g key={idx}>
+                            <circle cx={pt.x} cy={pt.y} r="7" fill="#10B981" fillOpacity="0.3" />
+                            <circle cx={pt.x} cy={pt.y} r="3.2" fill="#34D399" stroke="#FEF3C7" strokeWidth="0.8" />
+                          </g>
+                        ))}
+                      </svg>
+                    </div>
+                  ) : (
+                    <img
+                      src={card.image}
+                      alt={card.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  )}
+                </div>
+
+                <div className={`p-3 flex-1 flex flex-col justify-between gap-1 ${card.titleBgClass}`}>
+                  <h3 className="text-[13px] sm:text-sm font-extrabold leading-snug line-clamp-2">
+                    {card.title}
+                  </h3>
+                  <p className="text-[11px] opacity-75 font-semibold truncate">
+                    {card.subtitle}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Peace Shorts Shelf (also shown during search if matching shorts/reels exist) */}
       {shortsList.length > 0 && (
         <section className="px-3 sm:px-5 pt-4 pb-2 border-b border-zinc-200/80">
@@ -755,6 +825,7 @@ export const YtHomeFeed: React.FC<YtHomeFeedProps> = ({
                           onBoostPost={onOpenBoost ? (p) => onOpenBoost(p) : undefined}
                           onOpenReportBlock={onOpenReportBlock}
                           onDeleteVideo={onDeleteVideo}
+                          onOpenChannel={onOpenChannel}
                         />
                         {chunkIdx === 0 &&
                           idxInChunk === chunk.length - 1 &&
