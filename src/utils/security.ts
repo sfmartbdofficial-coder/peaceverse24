@@ -108,7 +108,7 @@ export function sanitizeInput(raw: string, maxLength?: number): string {
 export function sanitizeUrl(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return '';
-  if (/^(javascript|vbscript|data\s*:\s*text\/html):/i.test(trimmed)) {
+  if (/^(javascript|vbscript|file)\s*:/i.test(trimmed) || /^data\s*:\s*(text\/html|image\/svg)/i.test(trimmed)) {
     return '';
   }
   return trimmed;

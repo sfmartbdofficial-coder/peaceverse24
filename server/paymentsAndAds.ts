@@ -123,6 +123,55 @@ function saveOrderRecord(order: PaymentOrderRecord): void {
   }
 }
 
+export function getPaidBdtOrdersSummary(): {
+  monthPaidBdt: number;
+  yearPaidBdt: number;
+  totalPaidOrdersCount: number;
+} {
+  const map = readOrdersMap();
+  const now = new Date();
+  const currentYear = now.getUTCFullYear();
+  const currentMonth = now.getUTCMonth();
+
+  let monthPaidBdt = 0;
+  let yearPaidBdt = 0;
+  let totalPaidOrdersCount = 0;
+
+  for (const order of map.values()) {
+    if (order.status !== 'paid') continue;
+    const isBangladeshTaka =
+      order.displayCurrency === 'BDT' ||
+      order.chargeCurrency === 'BDT' ||
+      order.countryCode === 'BD';
+    if (!isBangladeshTaka) continue;
+
+    const amountBdt =
+      order.displayCurrency === 'BDT'
+        ? Number(order.displayAmount || 0)
+        : order.chargeCurrency === 'BDT'
+        ? Number(order.chargeAmount || 0)
+        : 0;
+    if (!Number.isFinite(amountBdt) || amountBdt <= 0) continue;
+
+    const ts = Date.parse(order.paidAt || order.createdAt || '');
+    if (!Number.isFinite(ts)) continue;
+    const d = new Date(ts);
+    if (d.getUTCFullYear() === currentYear) {
+      yearPaidBdt += Math.round(amountBdt);
+      totalPaidOrdersCount += 1;
+      if (d.getUTCMonth() === currentMonth) {
+        monthPaidBdt += Math.round(amountBdt);
+      }
+    }
+  }
+
+  return {
+    monthPaidBdt,
+    yearPaidBdt,
+    totalPaidOrdersCount,
+  };
+}
+
 function sanitizeSafeString(input: unknown, maxLen = 120): string {
   return String(input ?? '')
     .replace(/[\u0000-\u001F\u007F<>]/g, '')

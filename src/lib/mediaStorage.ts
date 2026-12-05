@@ -13,7 +13,7 @@ import Hls from 'hls.js';
 import { RefObject, useEffect, useState } from 'react';
 import { auth, db } from './firebase';
 import { isSupabaseConfigured, supabase } from './supabase';
-import { compressDataUrlUnderLimit } from '../utils/imageCompress';
+import { compressDataUrlUnderLimit, compressImageFileToDataUrl } from '../utils/imageCompress';
 import { normalizeChannelHandle } from '../utils/channelHandle';
 
 // Bunny Stream enabled for video uploads (up to 2GB / 2h+). Set true only to restrict to Firebase Storage Test Mode.
@@ -1040,10 +1040,40 @@ export async function uploadMediaFile(
   reportProgress(10);
 
   const isVideo = mimeType.startsWith('video/');
+  const isGif = mimeType.toLowerCase().includes('gif') || ext === 'gif';
+
+  let uploadBlob: Blob = fileOrBlob;
+  let uploadMime = mimeType;
+  let uploadExt = ext;
+  let compressedImageDataUrl = '';
+
+  // Pre-compress raster photos/avatars/thumbnails into a compact portable JPEG (<= 200 KB)
+  // so photos sync cleanly across devices, Firestore, and /api/posts even without paid CDN storage.
+  if (!isVideo && !isGif && (mimeType.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(ext))) {
+    try {
+      const imageFile =
+        fileOrBlob instanceof File
+          ? fileOrBlob
+          : new File([fileOrBlob], `photo.${ext || 'jpg'}`, { type: mimeType || 'image/jpeg' });
+      const firstPass = await compressImageFileToDataUrl(imageFile, {
+        maxDimension: 1080,
+        quality: 0.78,
+      });
+      compressedImageDataUrl = await compressDataUrlUnderLimit(firstPass, 200_000, 1080);
+      if (compressedImageDataUrl.startsWith('data:image/')) {
+        const compactBlob = await dataUrlToBlob(compressedImageDataUrl);
+        if (compactBlob.size > 0 && compactBlob.size < fileOrBlob.size) {
+          uploadBlob = compactBlob;
+          uploadMime = compactBlob.type || 'image/jpeg';
+          uploadExt = inferExtension(uploadMime, 'photo.jpg');
+        }
+      }
+    } catch {}
+  }
 
   const cacheUploadedLocalUrl = (finalUrl: string) => {
     try {
-      const localBlobUrl = URL.createObjectURL(fileOrBlob);
+      const localBlobUrl = URL.createObjectURL(uploadBlob);
       resolvedMediaCache.set(mediaId, localBlobUrl);
       if (finalUrl) {
         resolvedMediaCache.set(finalUrl.trim(), localBlobUrl);
@@ -1053,8 +1083,8 @@ export async function uploadMediaFile(
 
   // TEST MODE: Upload videos strictly through Firebase Storage (max 50MB).
   if (isVideo && VIDEO_TEST_MODE_FIREBASE_STORAGE_ONLY) {
-    if (fileOrBlob.size > VIDEO_TEST_MODE_MAX_BYTES) {
-      const sizeMb = (fileOrBlob.size / (1024 * 1024)).toFixed(1);
+    if (uploadBlob.size > VIDEO_TEST_MODE_MAX_BYTES) {
+      const sizeMb = (uploadBlob.size / (1024 * 1024)).toFixed(1);
       const errMsg = `টেস্ট মোডে সর্বোচ্চ ৫০ MB পর্যন্ত ভিডিও আপলোড করা যাবে। (আপনার ফাইল: ${sizeMb} MB)`;
       console.error('[Video Test Mode] Size exceeded:', errMsg);
       throw new Error(errMsg);
@@ -1065,11 +1095,11 @@ export async function uploadMediaFile(
       throw new Error(errMsg);
     }
 
-    const videoMime = resolveStorageContentType(mimeType, ext);
+    const videoMime = resolveStorageContentType(uploadMime, uploadExt);
     const fbVideoResult = await tryUploadToFirebaseStorage(
-      fileOrBlob,
+      uploadBlob,
       mediaId,
-      ext,
+      uploadExt,
       videoMime,
       user.uid,
       reportProgress
@@ -1114,28 +1144,28 @@ export async function uploadMediaFile(
 
   if (shouldUseBunnyStreamTus) {
     serverResult = await tryUploadToBunnyStreamTus(
-      fileOrBlob,
+      uploadBlob,
       baseTitle,
-      mimeType,
+      uploadMime,
       idToken,
       reportProgress
     );
   } else if (idToken && caps?.bunnyStorage && !caps.expressDisk && !caps.r2) {
     const edgeMax = Math.min(MAX_BUNNY_EDGE_SINGLE_BYTES, caps.maxEdgeSingleBytes || MAX_BUNNY_EDGE_SINGLE_BYTES);
-    if (fileOrBlob.size <= edgeMax) {
+    if (uploadBlob.size <= edgeMax) {
       serverResult = await uploadSingleBlobWithProgress(
-        fileOrBlob,
+        uploadBlob,
         mediaId,
-        ext,
-        mimeType,
+        uploadExt,
+        uploadMime,
         idToken,
         reportProgress
       );
     } else if (caps.bunnyStream) {
       serverResult = await tryUploadToBunnyStreamTus(
-        fileOrBlob,
+        uploadBlob,
         baseTitle,
-        mimeType,
+        uploadMime,
         idToken,
         reportProgress
       );
@@ -1152,10 +1182,10 @@ export async function uploadMediaFile(
   // Always try Express server streaming (/api/media/upload or /api/media/upload-chunk) if Bunny wasn't used or failed
   if (!serverResult.url) {
     const expressFallback = await tryUploadToExpressServer(
-      fileOrBlob,
+      uploadBlob,
       mediaId,
-      ext,
-      mimeType,
+      uploadExt,
+      uploadMime,
       idToken,
       reportProgress,
       caps,
@@ -1168,13 +1198,61 @@ export async function uploadMediaFile(
 
   if (serverResult.url) {
     const isBunnyPlayer = isBunnyEmbedUrl(serverResult.url);
-    if (!isBunnyPlayer) {
+    const isExternalCdn = /^https?:\/\//i.test(serverResult.url) || isBunnyPlayer;
+
+    if (isExternalCdn) {
+      if (!isBunnyPlayer) {
+        cacheUploadedLocalUrl(serverResult.url);
+      }
+      reportProgress(100);
+      return serverResult.url;
+    }
+
+    // Server returned a container-local path (/api/media/...).
+    // For videos, replicate synchronously into Firestore media_files (up to 45 MB) so other containers/devices resolve it cleanly.
+    if (isVideo) {
       cacheUploadedLocalUrl(serverResult.url);
-      if (user && fileOrBlob.size <= 18 * 1024 * 1024) {
-        void tryReplicateToFirestoreChunks(fileOrBlob, mediaId, mimeType, user.uid);
+      if (user && uploadBlob.size <= MAX_FIRESTORE_REPLICATED_BYTES) {
+        await tryReplicateToFirestoreChunks(uploadBlob, mediaId, uploadMime, user.uid);
+      }
+      reportProgress(100);
+      return serverResult.url;
+    }
+
+    // For images, prefer Firebase/Supabase global HTTPS URLs when signed in; otherwise return our compact
+    // self-contained JPEG DataURL so other phones & containers never get 404 from container-local /api/media/.
+    if (user) {
+      storageResult = await tryUploadToFirebaseStorage(
+        uploadBlob,
+        mediaId,
+        uploadExt,
+        uploadMime,
+        user.uid,
+        reportProgress
+      );
+      if (storageResult.url) {
+        cacheUploadedLocalUrl(storageResult.url);
+        reportProgress(100);
+        return storageResult.url;
+      }
+      const supaImg = await tryUploadToSupabaseStorage(uploadBlob, mediaId, uploadExt, uploadMime, user.uid);
+      if (supaImg.url) {
+        cacheUploadedLocalUrl(supaImg.url);
+        reportProgress(100);
+        return supaImg.url;
       }
     }
 
+    if (compressedImageDataUrl && compressedImageDataUrl.length <= MAX_DATA_URL_INLINE_BYTES) {
+      cacheUploadedLocalUrl(compressedImageDataUrl);
+      reportProgress(100);
+      return compressedImageDataUrl;
+    }
+
+    cacheUploadedLocalUrl(serverResult.url);
+    if (user && uploadBlob.size <= MAX_FIRESTORE_REPLICATED_BYTES) {
+      await tryReplicateToFirestoreChunks(uploadBlob, mediaId, uploadMime, user.uid);
+    }
     reportProgress(100);
     return serverResult.url;
   }
@@ -1190,10 +1268,10 @@ export async function uploadMediaFile(
   if (user) {
     // Fallback 1: Firebase Storage (when bucket exists)
     storageResult = await tryUploadToFirebaseStorage(
-      fileOrBlob,
+      uploadBlob,
       mediaId,
-      ext,
-      mimeType,
+      uploadExt,
+      uploadMime,
       user.uid,
       reportProgress
     );
@@ -1205,9 +1283,9 @@ export async function uploadMediaFile(
 
     // Fallback 2: Firestore chunk storage (works up to 45 MB even without R2/Firebase Storage)
     firestoreResult = await tryReplicateToFirestoreChunks(
-      fileOrBlob,
+      uploadBlob,
       mediaId,
-      mimeType,
+      uploadMime,
       user.uid,
       reportProgress
     );
@@ -1219,7 +1297,7 @@ export async function uploadMediaFile(
     }
 
     // Fallback 3: Supabase Storage (if configured)
-    const supaResult = await tryUploadToSupabaseStorage(fileOrBlob, mediaId, ext, mimeType, user.uid);
+    const supaResult = await tryUploadToSupabaseStorage(uploadBlob, mediaId, uploadExt, uploadMime, user.uid);
     if (supaResult.url) {
       cacheUploadedLocalUrl(supaResult.url);
       reportProgress(100);
@@ -1227,15 +1305,20 @@ export async function uploadMediaFile(
     }
   }
 
-  // Last-resort fallback for small blobs
-  if (fileOrBlob.size <= 650 * 1024) {
+  // Last-resort self-contained fallback for compressed photos & small blobs
+  if (!isVideo && compressedImageDataUrl && compressedImageDataUrl.length <= MAX_DATA_URL_INLINE_BYTES) {
+    reportProgress(100);
+    return compressedImageDataUrl;
+  }
+
+  if (uploadBlob.size <= 300 * 1024) {
     return new Promise((resolve) => {
       const reader = new FileReader();
       reader.onload = () => {
         resolve(typeof reader.result === 'string' ? reader.result : '');
       };
       reader.onerror = () => resolve('');
-      reader.readAsDataURL(fileOrBlob);
+      reader.readAsDataURL(uploadBlob);
     });
   }
 

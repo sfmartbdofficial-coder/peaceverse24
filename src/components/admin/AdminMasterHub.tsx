@@ -38,6 +38,7 @@ import {
   TOTAL_ADMIN_OPTIONS_COUNT,
 } from '../../data/adminIntegrationsCatalog';
 import { PostItem, GoldenCashoutRequest, NotificationItem, UserProfile } from '../../types';
+import { AdminAiManagerCards } from './AdminAiManagerCards';
 
 interface AdminMasterHubProps {
   onBackToApp: () => void;
@@ -54,7 +55,7 @@ interface AdminMasterHubProps {
   userProfile?: UserProfile;
 }
 
-type LeftMenuSelection = 'all' | 'moderation' | 'monetization' | AdminServiceId;
+type LeftMenuSelection = 'all' | 'ai_manager' | 'moderation' | 'monetization' | AdminServiceId;
 
 const MiniSparkBars: React.FC<{ values: number[]; color?: string; unitPrefix?: string }> = ({
   values,
@@ -1376,6 +1377,22 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
             </span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedMenu('ai_manager');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full px-3 py-2.5 rounded-xl text-left text-xs font-extrabold flex items-center justify-between cursor-pointer transition-colors ${
+              selectedMenu === 'ai_manager'
+                ? 'bg-[#16A34A] text-white'
+                : 'bg-slate-800/50 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            <span>🇧🇩 বাংলাদেশ ট্যাক্স ও অডিয়েন্স</span>
+            <span className="text-[10px] text-emerald-300 tabular-nums">AI</span>
+          </button>
+
           {groupedCatalog.map((group) => (
             <div key={group.category} className="space-y-1">
               <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -1504,6 +1521,8 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
                 <h1 className="text-base sm:text-lg font-extrabold text-white truncate">
                   {selectedMenu === 'all'
                     ? `Master Hub (${ADMIN_SERVICES_CATALOG.length} Services · ${TOTAL_ADMIN_OPTIONS_COUNT} Options)`
+                    : selectedMenu === 'ai_manager'
+                    ? '🇧🇩 বাংলাদেশ ট্যাক্স ও 🌍 অডিয়েন্স AI ম্যানেজার'
                     : selectedMenu === 'monetization'
                     ? 'Creator Monetization Threshold & Revenue Split'
                     : selectedMenu === 'moderation'
@@ -1536,6 +1555,11 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
         </header>
 
         <div className="p-4 sm:p-6 space-y-6">
+          {/* AI Manager Cards: বাংলাদেশ ট্যাক্স + অডিয়েন্স (Overview + Dedicated View) */}
+          {(selectedMenu === 'all' || selectedMenu === 'ai_manager') && sessionToken && (
+            <AdminAiManagerCards sessionToken={sessionToken} onNotice={showNotice} />
+          )}
+
           {/* Executive Summary Charts (Overview) */}
           {selectedMenu === 'all' && m && (
             <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1600,7 +1624,7 @@ export const AdminMasterHub: React.FC<AdminMasterHubProps> = ({
           )}
 
           {/* Creator Monetization Policy & Review Panel */}
-          {selectedMenu === 'monetization' ? (
+          {selectedMenu === 'ai_manager' ? null : selectedMenu === 'monetization' ? (
             <section className="space-y-5 max-w-4xl">
               <div className="p-5 rounded-2xl bg-[#121826] border border-slate-800 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">

@@ -650,6 +650,56 @@ export default function App() {
     }
   }, []);
 
+  // Track real site visitor once per browser session (skips /admin routes)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname.toLowerCase().startsWith('/admin')) return;
+    try {
+      if (window.sessionStorage.getItem('pv24_visit_sent') === '1') return;
+
+      let visitorId = window.localStorage.getItem('pv24_visitor_id') || '';
+      if (!visitorId || visitorId.length < 8) {
+        const rand =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID().replace(/-/g, '')
+            : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+        visitorId = `pv_${rand}`;
+        window.localStorage.setItem('pv24_visitor_id', visitorId);
+      }
+
+      let sessionId = window.sessionStorage.getItem('pv24_session_id') || '';
+      if (!sessionId || sessionId.length < 6) {
+        sessionId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        window.sessionStorage.setItem('pv24_session_id', sessionId);
+      }
+
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      const language = navigator.language || '';
+      const isMobile =
+        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+          navigator.userAgent || ''
+        ) || window.innerWidth < 768;
+
+      window.sessionStorage.setItem('pv24_visit_sent', '1');
+      void fetch('/api/analytics/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visitorId,
+          sessionId,
+          timezone,
+          language,
+          isMobile,
+        }),
+        keepalive: true,
+      }).catch(() => {
+        try {
+          window.sessionStorage.removeItem('pv24_visit_sent');
+        } catch {}
+      });
+    } catch {}
+  }, []);
+
   // Initialize OneSignal SDK + sync Dhaka 5-min Prayer & 7 AM Ayat schedules + First-open permission prompt
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1729,7 +1779,20 @@ export default function App() {
           prev.filter(isGenuineFeedPost).forEach((p) => map.set(p.id, sanitizeLegacyPostMetrics(p)));
           incoming.forEach((p) => {
             const existing = map.get(p.id);
-            map.set(p.id, existing ? { ...existing, ...p } : p);
+            if (existing) {
+              map.set(p.id, {
+                ...existing,
+                ...p,
+                authorId: p.authorId || existing.authorId,
+                createdAtMillis: p.createdAtMillis || existing.createdAtMillis,
+                mediaType: p.mediaType && p.mediaType !== 'none' ? p.mediaType : existing.mediaType,
+                mediaUrl: p.mediaUrl || existing.mediaUrl,
+                thumbnailUrl: p.thumbnailUrl || existing.thumbnailUrl,
+                mediaUrls: p.mediaUrls && p.mediaUrls.length > 0 ? p.mediaUrls : existing.mediaUrls,
+              });
+            } else {
+              map.set(p.id, p);
+            }
           });
           return Array.from(map.values()).sort((a: any, b: any) => {
             const tA = Number(a.createdAtMillis || (a.createdAt ? Date.parse(a.createdAt) : 0)) || 0;
@@ -2509,7 +2572,7 @@ export default function App() {
               .catch(() => false)
           : Promise.resolve(false),
       ]);
-      const dbMaxWait = new Promise<void>((resolve) => window.setTimeout(resolve, 2200));
+      const dbMaxWait = new Promise<void>((resolve) => window.setTimeout(resolve, 10000));
       const minVisualDelay = new Promise<void>((resolve) => window.setTimeout(resolve, 1250));
 
       await Promise.all([minVisualDelay, Promise.race([dbWrites, dbMaxWait])]);

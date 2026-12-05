@@ -15,6 +15,7 @@ import { registerPaymentAndAdsRoutes } from './server/paymentsAndAds';
 import { registerCommunityHubRoutes } from './server/communityHubs';
 import { registerQuranTeacherRoutes } from './server/quranTeacher';
 import { registerOneSignalPushService } from './server/oneSignalPush';
+import { registerAiManagerRoutes } from './server/aiManager';
 import { resolveCountryCurrencyProfile } from './src/data/paymentCatalog';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1658,10 +1659,18 @@ function normalizeServerPost(raw: any): Record<string, any> | null {
     translation: typeof raw.translation === 'string' ? sanitizeServerText(raw.translation, 800) : undefined,
     reference: typeof raw.reference === 'string' ? sanitizeServerText(raw.reference, 200) : undefined,
     mediaType: raw.mediaType === 'video' || raw.mediaType === 'image' || raw.mediaType === 'verseCard' ? raw.mediaType : 'none',
-    mediaUrl: typeof raw.mediaUrl === 'string' ? raw.mediaUrl.trim().slice(0, 2000) : undefined,
-    mediaUrls: Array.isArray(raw.mediaUrls) ? raw.mediaUrls.filter((u: any) => typeof u === 'string').slice(0, 10) : undefined,
+    mediaUrl: sanitizeServerMediaUrl(raw.mediaUrl, true) || undefined,
+    mediaUrls: Array.isArray(raw.mediaUrls)
+      ? (() => {
+          const cleanList = raw.mediaUrls
+            .map((u: any) => sanitizeServerMediaUrl(u, true))
+            .filter(Boolean)
+            .slice(0, 10);
+          return cleanList.length > 0 ? cleanList : undefined;
+        })()
+      : undefined,
     youtubeId: typeof raw.youtubeId === 'string' ? sanitizeServerText(raw.youtubeId, 40) : undefined,
-    thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl.trim().slice(0, 2000) : undefined,
+    thumbnailUrl: sanitizeServerMediaUrl(raw.thumbnailUrl, true) || undefined,
     duration: typeof raw.duration === 'string' ? sanitizeServerText(raw.duration, 20) : undefined,
     durationSeconds: typeof raw.durationSeconds === 'number' && Number.isFinite(raw.durationSeconds) ? raw.durationSeconds : undefined,
     videoKind: raw.videoKind === 'reel' || raw.videoKind === 'long' ? raw.videoKind : undefined,
@@ -1837,12 +1846,39 @@ function sanitizeServerText(val: unknown, maxLen: number): string {
   return val.replace(/[<>]/g, '').trim().slice(0, maxLen);
 }
 
+function sanitizeServerMediaUrl(val: unknown, allowImageDataUrl = true): string {
+  if (typeof val !== 'string') return '';
+  const clean = val.trim();
+  if (!clean) return '';
+  if (/^(javascript|vbscript|file)\s*:/i.test(clean) || /^data\s*:\s*(text\/html|image\/svg|application\/)/i.test(clean)) {
+    return '';
+  }
+  const compact = clean.replace(/[\r\n]/g, '');
+  if (/^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(compact)) {
+    return allowImageDataUrl && compact.length <= 350_000 ? compact : '';
+  }
+  if (
+    clean.startsWith('https://') ||
+    clean.startsWith('http://') ||
+    clean.startsWith('/api/media/') ||
+    clean.startsWith('/assets/') ||
+    clean.startsWith('pv-media://')
+  ) {
+    return clean.slice(0, 2000);
+  }
+  return '';
+}
+
 function sanitizeServerAvatarUrl(val: unknown): string {
   if (typeof val !== 'string') return '';
   const clean = val.trim();
-  if (!clean || /^(javascript|vbscript|data\s*:\s*text\/html):/i.test(clean)) return '';
-  if (clean.startsWith('data:image/')) {
-    return clean.length <= 220_000 ? clean : '';
+  if (!clean) return '';
+  if (/^(javascript|vbscript|file)\s*:/i.test(clean) || /^data\s*:\s*(text\/html|image\/svg|application\/)/i.test(clean)) {
+    return '';
+  }
+  const compact = clean.replace(/[\r\n]/g, '');
+  if (/^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(compact)) {
+    return compact.length <= 240_000 ? compact : '';
   }
   if (clean.startsWith('https://') || clean.startsWith('http://') || clean.startsWith('/') || clean.startsWith('pv-media://')) {
     return clean.slice(0, 1000);
@@ -3046,7 +3082,33 @@ async function mirrorFileToServerBunnyStorage(localPath: string, filename: strin
       } as RequestInit & { duplex: 'half' }
     );
     if (!bunnyRes.ok) return null;
-    return storageCfg.cdnBase ? `${storageCfg.cdnBase}/media/${filename}` : `/api/media/${filename}`;
+    if (storageCfg.cdnBase) {
+      const cdnUrl = `${storageCfg.cdnBase}/media/${encodeURIComponent(filename)}`;
+      try {
+        const parsedCdn = new URL(cdnUrl);
+        const host = parsedCdn.hostname.toLowerCase();
+        const isSafePublicHost =
+          (parsedCdn.protocol === 'https:' || parsedCdn.protocol === 'http:') &&
+          host !== 'localhost' &&
+          host !== '127.0.0.1' &&
+          !host.startsWith('10.') &&
+          !host.startsWith('192.168.') &&
+          !host.startsWith('169.254.');
+        if (isSafePublicHost) {
+          const headRes = await fetch(parsedCdn.toString(), {
+            method: 'HEAD',
+            signal: AbortSignal.timeout(4000),
+          });
+          if (headRes.ok) {
+            return parsedCdn.toString();
+          }
+        }
+      } catch {
+        // Pull Zone unpaid/disabled (402/403) or unreachable — fall back to origin /api/media/ route
+      }
+      return null;
+    }
+    return `/api/media/${filename}`;
   } catch (err) {
     console.warn('Bunny Storage mirror notice:', err);
     return null;
@@ -4559,6 +4621,7 @@ app.post('/api/meilisearch/index-user', async (req, res) => {
 
 registerAdminHubRoutes(app);
 registerPaymentAndAdsRoutes(app);
+registerAiManagerRoutes(app);
 registerCommunityHubRoutes(app, USER_DIRECTORY_DATA_DIR);
 registerQuranTeacherRoutes(app, USER_DIRECTORY_DATA_DIR);
 oneSignalPushController = registerOneSignalPushService(app, {

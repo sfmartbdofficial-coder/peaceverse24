@@ -135,7 +135,7 @@ export const YtVideoCard: React.FC<YtVideoCardProps> = ({
             post.isLive ? 'bg-[#DC2626]' : 'bg-black/80'
           }`}
         >
-          {post.isLive ? 'LIVE' : post.duration || '04:20'}
+          {post.isLive ? 'LIVE' : post.duration || (post.mediaType === 'image' ? 'Photo' : '04:20')}
         </span>
 
         {post.isShort && (

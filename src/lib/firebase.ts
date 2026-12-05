@@ -528,14 +528,26 @@ export async function createRealtimePost(post: PostItem): Promise<boolean> {
     });
 
     // Never drop persistent URLs (/api/media/, pv-media://, https://).
-    // Only offload/trim raw inline data: payloads if document approaches Firestore's 1 MB limit.
+    // Only offload/compress raw inline data: payloads if document approaches Firestore's 1 MB limit.
     let approxBytes = JSON.stringify(payload).length;
-    if (approxBytes > 920_000) {
+    if (approxBytes > 880_000) {
       try {
         const { uploadDataUrlIfOversized } = await import('./mediaStorage');
+        const { compressDataUrlUnderLimit } = await import('../utils/imageCompress');
+
+        if (payload.author && typeof payload.author.avatar === 'string' && payload.author.avatar.startsWith('data:')) {
+          const compactAvatar = await compressDataUrlUnderLimit(payload.author.avatar, 90_000, 400);
+          payload.author = { ...payload.author, avatar: compactAvatar };
+        }
+        if (typeof payload.thumbnailUrl === 'string' && payload.thumbnailUrl.startsWith('data:')) {
+          payload.thumbnailUrl = await compressDataUrlUnderLimit(payload.thumbnailUrl, 120_000, 640);
+        }
         if (typeof payload.mediaUrl === 'string' && payload.mediaUrl.startsWith('data:')) {
           const kind = payload.mediaType === 'video' ? 'video' : 'image';
-          payload.mediaUrl = await uploadDataUrlIfOversized(payload.mediaUrl, kind, true);
+          payload.mediaUrl =
+            kind === 'image'
+              ? await compressDataUrlUnderLimit(payload.mediaUrl, 200_000, 960)
+              : await uploadDataUrlIfOversized(payload.mediaUrl, kind, true);
         }
         if (Array.isArray(payload.mediaUrls)) {
           payload.mediaUrls = await Promise.all(
@@ -552,6 +564,11 @@ export async function createRealtimePost(post: PostItem): Promise<boolean> {
       } catch {}
 
       approxBytes = JSON.stringify(payload).length;
+      if (approxBytes > 950_000 && payload.mediaType === 'image' && typeof payload.thumbnailUrl === 'string') {
+        delete payload.thumbnailUrl;
+        approxBytes = JSON.stringify(payload).length;
+      }
+
       if (approxBytes > 950_000) {
         if (Array.isArray(payload.mediaUrls) && payload.mediaUrls.length > 1) {
           const trimmedUrls: string[] = [];

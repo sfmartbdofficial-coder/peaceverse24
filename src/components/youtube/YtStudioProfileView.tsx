@@ -738,12 +738,12 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
         description: cleanDesc || undefined,
         mediaType: studioMediaKind,
         mediaUrl: uploadedVideoUrl,
-        thumbnailUrl: uploadedThumbUrl || (studioMediaKind === 'image' ? uploadedVideoUrl : undefined),
+        thumbnailUrl: uploadedThumbUrl || undefined,
         musicTitle: attachedMusic?.title,
         backgroundMusic: attachedMusic,
         duration:
           studioMediaKind === 'image'
-            ? attachedMusic?.duration || '0:30'
+            ? attachedMusic?.duration
             : studioVideoDuration > 0
             ? formatStudioSeconds(studioVideoDuration)
             : finalIsShort
@@ -751,7 +751,7 @@ export const YtStudioProfileView: React.FC<YtStudioProfileViewProps> = ({
             : '03:30',
         durationSeconds:
           studioMediaKind === 'image'
-            ? attachedMusic?.durationSeconds || 30
+            ? attachedMusic?.durationSeconds
             : studioVideoDuration > 0
             ? Math.round(studioVideoDuration)
             : finalIsShort

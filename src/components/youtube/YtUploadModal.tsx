@@ -299,12 +299,12 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
         description: description.trim() ? sanitizeInput(description.trim(), 600) : undefined,
         mediaType: mediaKind,
         mediaUrl: uploadedVideoUrl,
-        thumbnailUrl: uploadedThumbUrl || (mediaKind === 'image' ? uploadedVideoUrl : undefined),
+        thumbnailUrl: uploadedThumbUrl || undefined,
         musicTitle: attachedMusic?.title,
         backgroundMusic: attachedMusic,
         duration:
           mediaKind === 'image'
-            ? attachedMusic?.duration || '0:30'
+            ? attachedMusic?.duration
             : videoDurationSec > 0
             ? formatSeconds(videoDurationSec)
             : finalIsShort
@@ -312,7 +312,7 @@ export const YtUploadModal: React.FC<YtUploadModalProps> = ({
             : '03:30',
         durationSeconds:
           mediaKind === 'image'
-            ? attachedMusic?.durationSeconds || 30
+            ? attachedMusic?.durationSeconds
             : videoDurationSec > 0
             ? Math.round(videoDurationSec)
             : finalIsShort

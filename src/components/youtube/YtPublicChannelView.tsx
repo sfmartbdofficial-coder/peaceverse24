@@ -106,7 +106,7 @@ const PublicChannelVideoTile: React.FC<{
             post.isLive ? 'bg-[#DC2626]' : 'bg-black/80'
           }`}
         >
-          {post.isLive ? 'LIVE' : post.duration || (isShort ? 'Short' : 'Video')}
+          {post.isLive ? 'LIVE' : post.duration || (isShort ? 'Short' : post.mediaType === 'image' ? 'Photo' : 'Video')}
         </span>
       </div>
 

@@ -32,8 +32,11 @@ export function parsePostDurationSeconds(post: Pick<PostItem, 'durationSeconds' 
  * - 3m+ (> 180s)       -> Long video (YouTube watch style)
  */
 export function isShortDurationPost(
-  post: Pick<PostItem, 'durationSeconds' | 'duration' | 'isShort' | 'videoKind'>
+  post: Pick<PostItem, 'durationSeconds' | 'duration' | 'isShort' | 'videoKind' | 'mediaType'>
 ): boolean {
+  if (post.mediaType === 'image') {
+    return Boolean(post.isShort || post.videoKind === 'reel');
+  }
   const sec = parsePostDurationSeconds(post);
   if (sec > SHORT_VIDEO_MAX_SECONDS) {
     return false;
@@ -45,7 +48,7 @@ export function isShortDurationPost(
 }
 
 export function isLongYouTubeVideoPost(
-  post: Pick<PostItem, 'durationSeconds' | 'duration' | 'isShort' | 'videoKind'>
+  post: Pick<PostItem, 'durationSeconds' | 'duration' | 'isShort' | 'videoKind' | 'mediaType'>
 ): boolean {
   return !isShortDurationPost(post);
 }
